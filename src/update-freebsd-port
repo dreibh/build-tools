@@ -32,7 +32,7 @@
 set -euo pipefail
 
 
-POUDRIERE_JAIL="150amd64-release"
+POUDRIERE_JAIL="151amd64-release"
 POUDRIERE_PORTS="/usr/local/poudriere/ports/default/"
 
 # ====== Get port default ===================================================
