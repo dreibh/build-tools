@@ -1,16 +1,16 @@
-#!/usr/bin/env bash
-# ==========================================================================
-#              ____        _ _     _     _____           _
-#             | __ ) _   _(_) | __| |   |_   _|__   ___ | |___
-#             |  _ \| | | | | |/ _` |_____| |/ _ \ / _ \| / __|
-#             | |_) | |_| | | | (_| |_____| | (_) | (_) | \__ \
-#             |____/ \__,_|_|_|\__,_|     |_|\___/ \___/|_|___/
+#!/usr/bin/env python3
+# ===========================================================================
+#                ____        _ _     _     _____           _
+#               | __ ) _   _(_) | __| |   |_   _|__   ___ | |___
+#               |  _ \| | | | | |/ _` |_____| |/ _ \ / _ \| / __|
+#               | |_) | |_| | | | (_| |_____| | (_) | (_) | \__ \
+#               |____/ \__,_|_|_|\__,_|     |_|\___/ \___/|_|___/
 #
-#                           --- Build-Tools ---
-#                https://www.nntb.no/~dreibh/system-tools/
-# ==========================================================================
+#                              --- Build-Tools ---
+#                    https://www.nntb.no/~dreibh/build-tools/
+# ===========================================================================
 #
-# Packaging Scripts
+# Build-Tools
 # Copyright (C) 2021-2026 by Thomas Dreibholz
 #
 # This program is free software: you can redistribute it and/or modify
@@ -28,19 +28,1592 @@
 #
 # Contact: thomas.dreibholz@gmail.com
 
-# Bash options:
-set -euxo pipefail
+"""Extract and format options and program names from an mdoc manpage file."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Final, Sequence, TextIO
 
 
-while [ $# -gt 0 ] ; do
-   echo >&2 "====== $1 ======"
-   grep "^\.Op Fl" "$1" |       \
-      sed -e "s/Fl \\\\-/--/g"  \
-          -e "s/Fl /-/g"        \
-          -e "s/^\.Op //"       \
-          -e 's/ [\|] /\n/g' |  \
-         sed -e 's/ .*$//'  \
-             -e '/^[ ]*$/d' \
-             -e 's/\\-/-/g'
-   shift
-done
+opPattern: Final[re.Pattern[str]]        = re.compile(r"^\.Op(?:\s+(.*))?$")
+nmPattern: Final[re.Pattern[str]]        = re.compile(r"^\.Nm(?:\s+(.*))?$")
+noPattern: Final[re.Pattern[str]]        = re.compile(r"^\.(No|Ar|Cm|Sy|Bro)(?:\s+(.*))?$")
+shPattern: Final[re.Pattern[str]]        = re.compile(r"^\.Sh(?:\s+(.*))?$")
+syPattern: Final[re.Pattern[str]]        = re.compile(r"^\.Sy(?:\s+(.*))?$")
+
+defaultFormat: Final[str]                = "syntax"
+supportedFormats: Final[tuple[str, ...]] = (
+   "syntax",
+   "options-only",
+   "usage-c",
+   "usage-c++",
+   "usage-shell",
+   "usage-python",
+   "usage-perl",
+   "usage-r",
+)
+
+# ANSI style escape codes
+styleBold: Final[str]      = "\x1b[1m"
+styleUnderline: Final[str] = "\x1b[4m"
+styleReset: Final[str]     = "\x1b[0m"
+
+macroTokens: Final[set[str]] = { "Fl", "Ar", "No", "Op", "Cm", "Sy", "Bro", "Brc", "|", "--" }
+
+# Common informational footer templates
+infoFooterBraced: Final[str] = (
+   "For further information, see the man page for {0}, "
+   "read the documentation at {1}, examine the source code at {2}, "
+   "or consult your favourite LLM."
+)
+infoFooterPrintf: Final[str] = (
+   "For further information, see the man page for %s, "
+   "read the documentation at %s, examine the source code at %s, "
+   "or consult your favourite LLM."
+)
+
+
+# ###### C usage function definitions #######################################
+cUsageHead: Final[tuple[str, ...]]              = (
+   "// ###### Usage #############################################################",
+   '#define HEADER(s)    "\\x1b[4m" s "\\x1b[0m"',
+   '#define CMD(s)       "\\x1b[1m" s "\\x1b[0m"',
+   '#define OPT(s)       "\\x1b[1m" s "\\x1b[0m"',
+   '#define ARG(s)       "\\x1b[4m" s "\\x1b[0m"',
+   '#define SYN(s)       "\\x1b[1m" s "\\x1b[0m"',
+   '#define PIPE         SYN(" | ")',
+   '#define ENTRY(s)     "\\t" SYN("[") s SYN("]\\n")',
+   "",
+   "#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 202000L)",
+   "[[ noreturn ]]",
+   "#endif",
+   "static void usage(const char* program, const int exitCode)",
+   "{",
+)
+cUsageVariables: Final[tuple[str, ...]]         = (
+   "   const char* progname = strrchr(program, '/');",
+   "   char manpage[1024];",
+   '   snprintf(manpage, sizeof(manpage), "\\x1b[1m%s\\x1b[0m", (progname != NULL) ? progname + 1 : program);',
+   '   const char* homepage = "[\\x1b[1m\\x1b]8;;" PROJECT_HOMEPAGE_URL "\\a" PROJECT_HOMEPAGE_URL "\\a\\x1b]8;;\\a\\x1b[0m]";',
+   '   const char* repository = "[\\x1b[1m\\x1b]8;;" PROJECT_SOURCE_URL "\\a" PROJECT_SOURCE_URL "\\a\\x1b]8;;\\a\\x1b[0m]";',
+)
+cUsageVariablesGettext: Final[tuple[str, ...]]  = (
+   "   // TRANSLATORS: Text direction: LTR (Left-to-Right) or RTL (Right-to-Left)",
+   '   const bool rtl = (strcmp(gettext("LTR"), "RTL") == 0);',
+   "   const char* progname = strrchr(program, '/');",
+   "   char manpage[1024];",
+   '   snprintf(manpage, sizeof(manpage), "\\x1b[1m%s\\x1b[0m", (progname != NULL) ? progname + 1 : program);',
+   "   const char* homepage = (rtl ?",
+   '                              "\\xe2\\x80\\x8e[\\x1b[1m\\x1b]8;;" PROJECT_HOMEPAGE_URL "\\a" PROJECT_HOMEPAGE_URL "\\a\\x1b]8;;\\a\\x1b[0m]\\xe2\\x80\\x8f" :',
+   '                              "[\\x1b[1m\\x1b]8;;" PROJECT_HOMEPAGE_URL "\\a" PROJECT_HOMEPAGE_URL "\\a\\x1b]8;;\\a\\x1b[0m]");',
+   "   const char* repository = (rtl ?",
+   '                                "\\xe2\\x80\\x8e[\\x1b[1m\\x1b]8;;" PROJECT_SOURCE_URL "\\a" PROJECT_SOURCE_URL "\\a\\x1b]8;;\\a\\x1b[0m]\\xe2\\x80\\x8f" :',
+   '                                "[\\x1b[1m\\x1b]8;;" PROJECT_SOURCE_URL "\\a" PROJECT_SOURCE_URL "\\a\\x1b]8;;\\a\\x1b[0m]");',
+)
+cUsageTail: Final[tuple[str, ...]]              = (
+   "   exit(exitCode);",
+   "}",
+)
+cTranslatorsComment: Final[tuple[str, ...]]     = (
+   "   // TRANSLATORS: Command-line syntax message prefix:",
+   '   // "Usage: <program> [options]".',
+)
+cInfoTranslatorsComment: Final[tuple[str, ...]] = (
+   "   // TRANSLATORS: Informational message at the end of usage:",
+   '   // "For further information, see the man page for <manpage>, read the documentation at <url>, examine the source code at <url>, or consult your favourite LLM.".',
+)
+
+
+# ###### C++ usage function definitions #####################################
+cppUsageHead: Final[tuple[str, ...]]            = (
+   "// ###### Usage #############################################################",
+   '#define HEADER(s)    "\\x1b[4m" << (s) << "\\x1b[0m"',
+   '#define CMD(s)       "\\x1b[1m" << (s) << "\\x1b[0m"',
+   '#define OPT(s)       "\\x1b[1m" s "\\x1b[0m"',
+   '#define ARG(s)       "\\x1b[4m" s "\\x1b[0m"',
+   '#define SYN(s)       "\\x1b[1m" s "\\x1b[0m"',
+   '#define PIPE         SYN(" | ")',
+   '#define ENTRY(s)     "\\t" SYN("[") s SYN("]\\n")',
+   "",
+   "[[ noreturn ]]",
+   "static void usage(const char* program, const int exitCode)",
+   "{",
+)
+cppUsageVariables: Final[tuple[str, ...]]       = (
+   '   const std::string manpage(std::string("\\x1b[1m") +',
+   "                             std::filesystem::path(program).stem().string() +",
+   '                             std::string("\\x1b[0m"));',
+   '   const std::string homepage(std::string("[\\x1b[1m\\x1b]8;;") +',
+   "                              std::string(PROJECT_HOMEPAGE_URL) +",
+   '                              "\\a" + std::string(PROJECT_HOMEPAGE_URL) + "\\a" +',
+   '                              std::string("\\x1b]8;;\\a\\x1b[0m]"));',
+   '   const std::string repository(std::string("[\\x1b[1m\\x1b]8;;") +',
+   "                                std::string(PROJECT_SOURCE_URL) +",
+   '                                "\\a" + std::string(PROJECT_SOURCE_URL) + "\\a" +',
+   '                                std::string("\\x1b]8;;\\a\\x1b[0m]"));',
+)
+cppUsageVariablesGettext: Final[tuple[str, ...]] = (
+   "   // TRANSLATORS: Text direction: LTR (Left-to-Right) or RTL (Right-to-Left)",
+   '   const bool rtl = (std::string(gettext("LTR")) == "RTL");',
+   '   const std::string manpage(std::string("\\x1b[1m") +',
+   "                             std::filesystem::path(program).stem().string() +",
+   '                             std::string("\\x1b[0m"));',
+   '   const std::string homepage((rtl ? std::string("\\xe2\\x80\\x8e") : std::string("")) +',
+   '                              std::string("[\\x1b[1m\\x1b]8;;") +',
+   "                              std::string(PROJECT_HOMEPAGE_URL) +",
+   '                              "\\a" + std::string(PROJECT_HOMEPAGE_URL) + "\\a" +',
+   '                              std::string("\\x1b]8;;\\a\\x1b[0m]") +',
+   '                              (rtl ? std::string("\\xe2\\x80\\x8f") : std::string("")));',
+   '   const std::string repository((rtl ? std::string("\\xe2\\x80\\x8e") : std::string("")) +',
+   '                                std::string("[\\x1b[1m\\x1b]8;;") +',
+   "                                std::string(PROJECT_SOURCE_URL) +",
+   '                                "\\a" + std::string(PROJECT_SOURCE_URL) + "\\a" +',
+   '                                std::string("\\x1b]8;;\\a\\x1b[0m]") +',
+   '                                (rtl ? std::string("\\xe2\\x80\\x8f") : std::string("")));',
+)
+cppUsageTail: Final[tuple[str, ...]]            = (
+   "   std::exit(exitCode);",
+   "}",
+)
+cppTranslatorsComment: Final[tuple[str, ...]]   = (
+   "   // TRANSLATORS: Command-line syntax message prefix:",
+   '   // "Usage: <program> [options]".',
+)
+cppInfoTranslatorsComment: Final[tuple[str, ...]] = (
+   "             // TRANSLATORS: Informational message at the end of usage:",
+   "             // {0} = manpage name, {1} = documentation URL, {2} = repository URL",
+)
+
+
+# ###### Shell usage function definitions ###################################
+shellUsageTail: Final[tuple[str, ...]]          = (
+   '   exit "${exitCode}"',
+   "}",
+)
+shellTranslatorsComment: Final[tuple[str, ...]] = (
+   "   # TRANSLATORS: Command-line syntax message prefix:",
+   '   # "Usage: <program> [options]".',
+)
+shellInfoTranslatorsComment: Final[tuple[str, ...]] = (
+   "   # TRANSLATORS: Informational message at the end of usage:",
+   '   # "For further information, see the man page for <manpage>, read the documentation at <url>, examine the source code at <url>, or consult your favourite LLM.".',
+)
+
+
+# ###### Python usage function definitions ##################################
+pythonUsageHead: Final[tuple[str, ...]]         = (
+   "def usage(exitCode : int = 0) -> None:",
+   '   header : Final[str] = "\\x1b[4m"',
+   '   cmd    : Final[str] = "\\x1b[1m"',
+   '   opt    : Final[str] = "\\x1b[1m"',
+   '   arg    : Final[str] = "\\x1b[4m"',
+   '   syn    : Final[str] = "\\x1b[1m"',
+   '   reset  : Final[str] = "\\x1b[0m"',
+   "",
+   "   out : Final[TextIO] = sys.stderr if exitCode != 0 else sys.stdout",
+   "   program : Final[str] = os.path.basename(sys.argv[0])",
+   "",
+)
+pythonUsageVariables: Final[tuple[str, ...]]    = (
+   '   manpage : Final[str] = f"\\x1b[1m{os.path.splitext(program)[0]}\\x1b[0m"',
+   '   homepage : Final[str] = "[\\x1b[1m\\x1b]8;;@PROJECT_HOMEPAGE_URL@\\a@PROJECT_HOMEPAGE_URL@\\a\\x1b]8;;\\a\\x1b[0m]"',
+   '   repository : Final[str] = "[\\x1b[1m\\x1b]8;;@PROJECT_SOURCE_URL@\\a@PROJECT_SOURCE_URL@\\a\\x1b]8;;\\a\\x1b[0m]"',
+)
+pythonUsageVariablesGettext: Final[tuple[str, ...]] = (
+   "   # TRANSLATORS: Text direction: LTR (Left-to-Right) or RTL (Right-to-Left)",
+   '   rtl : Final[bool] = (gettext("LTR") == "RTL")',
+   '   manpage : Final[str] = f"\\x1b[1m{os.path.splitext(program)[0]}\\x1b[0m"',
+   "   homepage : Final[str] = (",
+   '      ("\\xe2\\x80\\x8e" if rtl else "") +',
+   '      "[\\x1b[1m\\x1b]8;;@PROJECT_HOMEPAGE_URL@\\a@PROJECT_HOMEPAGE_URL@\\a\\x1b]8;;\\a\\x1b[0m]" +',
+   '      ("\\xe2\\x80\\x8f" if rtl else "")',
+   "   )",
+   "   repository : Final[str] = (",
+   '      ("\\xe2\\x80\\x8e" if rtl else "") +',
+   '      "[\\x1b[1m\\x1b]8;;@PROJECT_SOURCE_URL@\\a@PROJECT_SOURCE_URL@\\a\\x1b]8;;\\a\\x1b[0m]" +',
+   '      ("\\xe2\\x80\\x8f" if rtl else "")',
+   "   )",
+)
+pythonUsageTail: Final[tuple[str, ...]]         = (
+   "   sys.exit(exitCode)",
+)
+pythonTranslatorsComment: Final[tuple[str, ...]] = (
+   "   # TRANSLATORS: Command-line syntax message prefix:",
+   '   # "Usage: <program> [options]".',
+)
+pythonInfoTranslatorsComment: Final[tuple[str, ...]] = (
+   "   # TRANSLATORS: Informational message at the end of usage:",
+   "   # {0} = manpage name, {1} = documentation URL, {2} = repository URL",
+)
+
+
+# ###### Perl usage function definitions ####################################
+perlUsageTail: Final[tuple[str, ...]]           = (
+   "   exit($exitCode);",
+   "}",
+)
+perlTranslatorsComment: Final[tuple[str, ...]]  = (
+   "   # TRANSLATORS: Command-line syntax message prefix:",
+   '   # "Usage: <program> [options]".',
+)
+perlInfoTranslatorsComment: Final[tuple[str, ...]] = (
+   "   # TRANSLATORS: Informational message at the end of usage:",
+   '   # "For further information, see the man page for <manpage>, read the documentation at <url>, examine the source code at <url>, or consult your favourite LLM.".',
+)
+
+
+# ###### R usage function definitions #######################################
+rUsageHead: Final[tuple[str, ...]]              = (
+   "# ###### Usage ##############################################################",
+   "usage <- function(program, exitCode = 0) {",
+   '   header <- "\\x1b[4m"',
+   '   cmd    <- "\\x1b[1m"',
+)
+rUsageTail: Final[tuple[str, ...]]              = (
+   '   quit(status = exitCode, save = "no")',
+   "}",
+)
+rTranslatorsComment: Final[tuple[str, ...]]     = (
+   "   # TRANSLATORS: Command-line syntax message prefix:",
+   '   # "Usage: <program> [options]".',
+)
+rInfoTranslatorsComment: Final[tuple[str, ...]] = (
+   "   # TRANSLATORS: Informational message at the end of usage:",
+   '   # "For further information, see the man page for <manpage>, read the documentation at <url>, examine the source code at <url>, or consult your favourite LLM.".',
+)
+
+
+# ###### Self-contained Usage function for options-from-manpage ############
+def usage(exitCode: int = 0) -> None:
+   """Display program syntax and command-line options, then exit."""
+   header: Final[str] = "\x1b[4m"
+   cmd:    Final[str] = "\x1b[1m"
+   opt:    Final[str] = "\x1b[1m"
+   arg:    Final[str] = "\x1b[4m"
+   syn:    Final[str] = "\x1b[1m"
+   reset:  Final[str] = "\x1b[0m"
+
+   out: Final[TextIO]   = sys.stderr if exitCode != 0 else sys.stdout
+   program: Final[str]  = os.path.basename(sys.argv[0])
+   manpage: Final[str]  = f"\x1b[1m{os.path.splitext(program)[0]}\x1b[0m"
+   homepage: Final[str] = (
+      "[\x1b[1m\x1b]8;;"
+      "https://www.nntb.no/~dreibh/build-tools/"
+      "\ahttps://www.nntb.no/~dreibh/build-tools/\a"
+      "\x1b]8;;\a\x1b[0m]"
+   )
+   repository: Final[str] = (
+      "[\x1b[1m\x1b]8;;"
+      "https://github.com/dreibh/build-tools"
+      "\ahttps://github.com/dreibh/build-tools\a"
+      "\x1b]8;;\a\x1b[0m]"
+   )
+
+   out.write(
+      f"{header}Usage:{reset}\n"
+      f"{cmd}{program}{reset}\n"
+      f"\t{syn}[{reset}{opt}-b{reset} {syn}|{reset} {opt}--with-block-tags{reset}{syn}]{reset}\n"
+      f"\t{syn}[{reset}{opt}-F{reset} {arg}format{reset} {syn}|{reset} {opt}--format{reset} {arg}format{reset}{syn}]{reset}\n"
+      f"\t{syn}[{reset}{opt}-g{reset} {syn}|{reset} {opt}--with-gettext{reset}{syn}]{reset}\n"
+      f"\t{syn}[{reset}{opt}-s{reset} {syn}|{reset} {opt}--sorted{reset}{syn}]{reset}\n"
+      f"\t{arg}manpage{reset}\n"
+      f"{cmd}{program}{reset}\n"
+      f"\t{syn}[{reset}{opt}-h{reset} {syn}|{reset} {opt}--help{reset}{syn}]{reset}\n"
+      f"\n"
+      f"{infoFooterBraced.format(manpage, homepage, repository)}\n"
+   )
+   sys.exit(exitCode)
+
+
+@dataclass(frozen = True)
+class CommandEntry:
+   """Represents a program name or section header (.Nm / .Sy) with optional leading arguments."""
+
+   name:      str
+   args:      str = ""
+   macroArgs: str = ""
+
+
+@dataclass(frozen = True)
+class OptionEntry:
+   """Represents a .Op macro occurrence with formatted option text."""
+
+   text:        str
+   optionsOnly: tuple[str, ...]
+   macroText:   str
+
+
+@dataclass(frozen = True)
+class ArgumentEntry:
+   """Represents trailing operands following options (e.g. -- command [argument ...])."""
+
+   text:      str
+   macroText: str
+
+
+Entry = CommandEntry | OptionEntry | ArgumentEntry
+
+
+# ###### Clean mdoc escape sequences ########################################
+def cleanMdocEscapes(text: str) -> str:
+   r"""Strip roff escapes, hyphenation hints (\%), break hints (\:), and formatting."""
+   cleaned: str = (
+      text.replace(r"\%", "")
+      .replace(r"\:", "")
+      .replace(r"\_", "_")
+      .replace(r"\-", "-")
+   )
+   return re.sub(r"(?<=[a-zA-Z0-9_])%(?=[a-zA-Z0-9_])", "", cleaned)
+
+
+# ###### Extract only option switch names ###################################
+def extractOptionsOnly(tokens: Sequence[str]) -> tuple[str, ...]:
+   """Extract only individual option switch names (e.g. -a, --authors-fix-file)."""
+   options: list[str] = []
+   i: int = 0
+   total: int = len(tokens)
+
+   while i < total:
+      token: str = tokens[i]
+      if token == "Fl":
+         dashCount: int = 0
+         while i < total and tokens[i] == "Fl":
+            dashCount += 1
+            i += 1
+
+         while i < total and tokens[i] == "-":
+            dashCount += 1
+            i += 1
+
+         if i < total and tokens[i] not in macroTokens:
+            word: str        = tokens[i]
+            stripped: str    = word.lstrip("-")
+            extraDashes: int = len(word) - len(stripped)
+
+            if extraDashes > 0 and stripped:
+               dashCount += extraDashes
+               optStr: str = f"{'-' * dashCount}{stripped}"
+               i += 1
+            else:
+               optStr = f"{'-' * dashCount}{word}"
+               i += 1
+         else:
+            optStr = "-" * dashCount
+
+         if optStr.strip("-"):
+            options.append(optStr)
+      else:
+         i += 1
+
+   return tuple(options)
+
+
+# ###### Parse tokens from manpage ##########################################
+def parseTokens(
+   tokens: Sequence[str],
+   includeArgs: bool = True,
+   useStyles: bool   = False,
+) -> str:
+   r"""Parse tokens from an option or argument line into ANSI or plain text."""
+   words: Final[list[str]] = []
+   i: int                  = 0
+   total: Final[int]       = len(tokens)
+
+   while i < total:
+      token: str = tokens[i]
+
+      if token == "Fl":
+         dashCount: int = 0
+         while i < total and tokens[i] == "Fl":
+            dashCount += 1
+            i += 1
+
+         while i < total and tokens[i] == "-":
+            dashCount += 1
+            i += 1
+
+         if i < total and tokens[i] not in macroTokens:
+            word: str        = tokens[i]
+            stripped: str    = word.lstrip("-")
+            extraDashes: int = len(word) - len(stripped)
+
+            if extraDashes > 0 and stripped:
+               dashCount += extraDashes
+               optStr: str = f"{'-' * dashCount}{stripped}"
+               i += 1
+            else:
+               optStr = f"{'-' * dashCount}{word}"
+               i += 1
+         else:
+            optStr = "-" * dashCount
+
+         if useStyles:
+            words.append(f"{styleBold}{optStr}{styleReset}")
+         else:
+            words.append(optStr)
+
+      elif token == "Ar":
+         i += 1
+         while i < total:
+            if tokens[i] == "|":
+               if i + 1 < total and tokens[i + 1] not in macroTokens:
+                  if includeArgs:
+                     words.append(f"{styleBold}|{styleReset}" if useStyles else "|")
+                  i += 1
+                  continue
+               else:
+                  break
+            elif tokens[i] in macroTokens:
+               break
+            else:
+               argVal: str = tokens[i]
+               if argVal == "...":
+                  if includeArgs:
+                     words.append("...")
+               else:
+                  if includeArgs:
+                     if useStyles:
+                        words.append(f"{styleUnderline}{argVal}{styleReset}")
+                     else:
+                        words.append(argVal)
+               i += 1
+
+      elif token == "No":
+         i += 1
+         while i < total and tokens[i] not in macroTokens:
+            words.append(tokens[i])
+            i += 1
+
+      elif token in ("Cm", "Sy"):
+         i += 1
+         while i < total:
+            if tokens[i] == "|":
+               if i + 1 < total and tokens[i + 1] not in macroTokens:
+                  if includeArgs:
+                     words.append(f"{styleBold}|{styleReset}" if useStyles else "|")
+                  i += 1
+                  continue
+               else:
+                  break
+            elif tokens[i] in macroTokens:
+               break
+            else:
+               argVal: str = tokens[i]
+               if includeArgs:
+                  words.append(f"{styleBold}{argVal}{styleReset}" if useStyles else argVal)
+               i += 1
+
+      elif token == "Bro":
+         depth: int = 1
+         j: int     = i + 1
+         while j < total:
+            if tokens[j] == "Bro":
+               depth += 1
+            elif tokens[j] == "Brc":
+               depth -= 1
+               if depth == 0:
+                  break
+            j += 1
+
+         if j < total and tokens[j] == "Brc":
+            if includeArgs:
+               inner: str = parseTokens(
+                  tokens[i + 1 : j], includeArgs = includeArgs, useStyles = useStyles
+               )
+               if useStyles:
+                  words.append(f"{styleBold}{{{styleReset}{inner}{styleBold}}}{styleReset}")
+               else:
+                  words.append(f"{{{inner}}}")
+            i = j + 1
+         else:
+            if includeArgs:
+               words.append(f"{styleBold}{{{styleReset}" if useStyles else "{")
+            i += 1
+
+      elif token == "Brc":
+         if includeArgs:
+            words.append(f"{styleBold}}}{styleReset}" if useStyles else "}")
+         i += 1
+
+      elif token == "Op":
+         i += 1
+         inner: str = parseTokens(tokens[i:], includeArgs = includeArgs, useStyles = useStyles)
+         if useStyles:
+            words.append(f"{styleBold}[{styleReset}{inner}{styleBold}]{styleReset}")
+         else:
+            words.append(f"[{inner}]")
+         break
+
+      elif token in ("|", "--"):
+         if useStyles:
+            words.append(f"{styleBold}{token}{styleReset}")
+         else:
+            words.append(token)
+         i += 1
+
+      else:
+         words.append(token)
+         i += 1
+
+   return " ".join(words)
+
+
+# ###### Parse tokens into C/C++ macros #####################################
+def parseTokensMacro(tokens: Sequence[str]) -> str:
+   r"""Parse tokens into C/C++ preprocessor macro invocations (OPT, ARG, SYN, PIPE)."""
+   parts: Final[list[str]] = []
+   i: int                  = 0
+   total: Final[int]       = len(tokens)
+
+   while i < total:
+      token: str = tokens[i]
+
+      if token == "Fl":
+         dashCount: int = 0
+         while i < total and tokens[i] == "Fl":
+            dashCount += 1
+            i += 1
+
+         while i < total and tokens[i] == "-":
+            dashCount += 1
+            i += 1
+
+         if i < total and tokens[i] not in macroTokens:
+            word: str        = tokens[i]
+            stripped: str    = word.lstrip("-")
+            extraDashes: int = len(word) - len(stripped)
+
+            if extraDashes > 0 and stripped:
+               dashCount += extraDashes
+               optStr: str = f"{'-' * dashCount}{stripped}"
+               i += 1
+            else:
+               optStr = f"{'-' * dashCount}{word}"
+               i += 1
+         else:
+            optStr = "-" * dashCount
+
+         parts.append(f'OPT("{optStr}")')
+
+      elif token == "Ar":
+         i += 1
+         while i < total:
+            if tokens[i] == "|":
+               if i + 1 < total and tokens[i + 1] not in macroTokens:
+                  parts.append("PIPE")
+                  i += 1
+                  continue
+               else:
+                  break
+            elif tokens[i] in macroTokens:
+               break
+            else:
+               argVal: str = tokens[i]
+               if argVal == "...":
+                  parts.append('"..."')
+               else:
+                  parts.append(f'ARG("{argVal}")')
+               i += 1
+
+      elif token in ("Cm", "Sy"):
+         i += 1
+         while i < total:
+            if tokens[i] == "|":
+               if i + 1 < total and tokens[i + 1] not in macroTokens:
+                  parts.append("PIPE")
+                  i += 1
+                  continue
+               else:
+                  break
+            elif tokens[i] in macroTokens:
+               break
+            else:
+               parts.append(f'SYN("{tokens[i]}")')
+               i += 1
+
+      elif token == "Bro":
+         parts.append('SYN("{")')
+         i += 1
+
+      elif token == "Brc":
+         parts.append('SYN("}")')
+         i += 1
+
+      elif token == "No":
+         i += 1
+         while i < total and tokens[i] not in macroTokens:
+            parts.append(f'"{tokens[i]}"')
+            i += 1
+
+      elif token == "Op":
+         i += 1
+         innerMacro: str = parseTokensMacro(tokens[i:])
+         parts.append(f'SYN("[") {innerMacro} SYN("]")')
+         break
+
+      elif token == "|":
+         parts.append("PIPE")
+         i += 1
+
+      elif token in ("[", "]", "--"):
+         parts.append(f'SYN("{token}")')
+         i += 1
+
+      else:
+         parts.append(f'"{token}"')
+         i += 1
+
+   if not parts:
+      return ""
+
+   res: Final[list[str]] = []
+   for idx, p in enumerate(parts):
+      if idx == 0:
+         res.append(p)
+         continue
+      prev: str = parts[idx - 1]
+      if prev == "PIPE" or p == "PIPE":
+         res.append(f" {p}")
+      elif prev.endswith('SYN("[")') or p.startswith('SYN("]")'):
+         res.append(f" {p}")
+      elif prev.endswith('SYN("{")') or p.startswith('SYN("}")'):
+         res.append(f" {p}")
+      else:
+         res.append(f' " " {p}')
+   return "".join(res)
+
+
+# ###### Parse manpage ######################################################
+def parseManpage(filePath: Path) -> tuple[list[Entry], str]:
+   """Parse a manpage line-by-line, capturing .Nm, .Sy, options, and arguments."""
+   entries: Final[list[Entry]] = []
+   firstProgramName: str       = ""
+   hasSeenOptionsForCmd: bool  = False
+
+   with filePath.open("r", encoding="utf-8", errors="replace") as stream:
+      lines: Final[list[str]] = stream.readlines()
+
+   hasSynopsisSection: Final[bool] = any(
+      bool(m and m.group(1) and m.group(1).strip() == "SYNOPSIS")
+      for line in lines
+      for m in [shPattern.match(line.rstrip("\r\n"))]
+   )
+   inSynopsis: bool                = not hasSynopsisSection
+
+   for line in lines:
+      stripped: str = line.rstrip("\r\n")
+
+      shMatch: re.Match[str] | None = shPattern.match(stripped)
+      if shMatch:
+         sectionName: str = (shMatch.group(1) or "").strip()
+         inSynopsis       = sectionName == "SYNOPSIS"
+         continue
+
+      if not inSynopsis:
+         continue
+
+      # Track program names (.Nm):
+      nmMatch: re.Match[str] | None = nmPattern.match(stripped)
+      if nmMatch:
+         rawArg: str | None = nmMatch.group(1)
+         cleanedName: str   = ""
+         trailingArgs: str  = ""
+         trailingMacro: str = ""
+
+         if rawArg:
+            cleanedNm: str      = cleanMdocEscapes(rawArg).strip()
+            nmTokens: list[str] = cleanedNm.split()
+            if nmTokens:
+               cleanedName = nmTokens[0]
+               if len(nmTokens) > 1:
+                  trailingArgs  = parseTokens(
+                     nmTokens[1:], includeArgs = True, useStyles = True
+                  )
+                  trailingMacro = parseTokensMacro(nmTokens[1:])
+
+            if not firstProgramName:
+               firstProgramName = cleanedName
+         elif firstProgramName:
+            cleanedName = firstProgramName
+
+         entries.append(
+            CommandEntry(
+               name      = cleanedName or firstProgramName,
+               args      = trailingArgs,
+               macroArgs = trailingMacro,
+            )
+         )
+         hasSeenOptionsForCmd = False
+         continue
+
+      # Track section subtitles (.Sy):
+      syMatch: re.Match[str] | None = syPattern.match(stripped)
+      if syMatch:
+         rawSy: str = cleanMdocEscapes(syMatch.group(1) or "").strip()
+         if rawSy:
+            entries.append(
+               CommandEntry(
+                  name      = rawSy,
+                  args      = "",
+                  macroArgs = "",
+               )
+            )
+            hasSeenOptionsForCmd = False
+         continue
+
+      # Track command arguments (.No / .Ar / .Cm / .Sy / .Bro):
+      noMatch: re.Match[str] | None = noPattern.match(stripped)
+      if noMatch:
+         macroType: str      = noMatch.group(1)
+         noContent: str      = cleanMdocEscapes(noMatch.group(2) or "")
+         noTokens: list[str] = noContent.split()
+         if noTokens:
+            tokensToParse: list[str] = [macroType] + noTokens
+            extraArgs: str  = parseTokens(
+               tokensToParse, includeArgs = True, useStyles = True
+            )
+            extraMacro: str = parseTokensMacro(tokensToParse)
+
+            if hasSeenOptionsForCmd:
+               entries.append(
+                  ArgumentEntry(
+                     text      = extraArgs,
+                     macroText = extraMacro,
+                  )
+               )
+            elif entries and isinstance(entries[-1], CommandEntry):
+               lastCmd: CommandEntry = entries[-1]
+               combinedArgs: str  = (
+                  f"{lastCmd.args} {extraArgs}".strip()
+                  if lastCmd.args
+                  else extraArgs
+               )
+               combinedMacro: str = (
+                  f'{lastCmd.macroArgs} " " {extraMacro}'.strip()
+                  if lastCmd.macroArgs
+                  else extraMacro
+               )
+               entries[-1] = CommandEntry(
+                  name      = lastCmd.name,
+                  args      = combinedArgs,
+                  macroArgs = combinedMacro,
+               )
+         continue
+
+      # Track option definitions (.Op):
+      opMatch: re.Match[str] | None = opPattern.match(stripped)
+      if opMatch:
+         opContent: str      = cleanMdocEscapes(opMatch.group(1) or "")
+         opTokens: list[str] = opContent.split()
+         if opTokens:
+            styledInner: str          = parseTokens(
+               opTokens, includeArgs = True, useStyles = True
+            )
+            textVal: str              = f"{styleBold}[{styleReset}{styledInner}{styleBold}]{styleReset}"
+            optsOnly: tuple[str, ...] = extractOptionsOnly(opTokens)
+            macroVal: str             = parseTokensMacro(opTokens)
+            entries.append(
+               OptionEntry(
+                  text        = textVal,
+                  optionsOnly = optsOnly,
+                  macroText   = macroVal,
+               )
+            )
+            hasSeenOptionsForCmd = True
+
+   return entries, firstProgramName
+
+
+# ###### Sorting order for options ##########################################
+def sortOptionKey(optStr: str) -> tuple[int, str, str]:
+   """Key for sorting options: short options first (0), long options second (1), other third (2)."""
+   plain: str = optStr.strip()
+   priority: int
+   if plain.startswith("-") and not plain.startswith("--"):
+      priority = 0
+   elif plain.startswith("--"):
+      priority = 1
+   else:
+      priority = 2
+   return (priority, plain.casefold(), plain)
+
+
+def sortEntryKey(opt: OptionEntry) -> tuple[int, str, str]:
+   """Key for sorting option entries based on their primary option."""
+   plain: str = (
+      opt.text.replace(styleBold, "")
+      .replace(styleUnderline, "")
+      .replace(styleReset, "")
+      .lstrip("[")
+      .strip()
+   )
+   return sortOptionKey(plain)
+
+
+# ###### Sort option entries ################################################
+def sortEntries(entries: Sequence[Entry]) -> list[Entry]:
+   """Sort option entries per program name (.Nm): short options first, then long options."""
+   sortedEntries: Final[list[Entry]]        = []
+   currentOptions: Final[list[OptionEntry]] = []
+
+   def flushOptions() -> None:
+      if currentOptions:
+         currentOptions.sort(key = sortEntryKey)
+         sortedEntries.extend(currentOptions)
+         currentOptions.clear()
+
+   for entry in entries:
+      if isinstance(entry, CommandEntry):
+         flushOptions()
+         sortedEntries.append(entry)
+      elif isinstance(entry, OptionEntry):
+         currentOptions.append(entry)
+      elif isinstance(entry, ArgumentEntry):
+         flushOptions()
+         sortedEntries.append(entry)
+
+   flushOptions()
+   return sortedEntries
+
+
+# ###### Write "syntax" output ##############################################
+def renderSyntax(entries: Sequence[Entry]) -> str:
+   """Render entries with program names, required arguments, and tab-indented option syntax."""
+   lines: Final[list[str]] = []
+   for entry in entries:
+      if isinstance(entry, CommandEntry):
+         styledName: str = f"{styleBold}{entry.name}{styleReset}"
+         if entry.args:
+            lines.append(f"{styledName} {entry.args}")
+         else:
+            lines.append(styledName)
+      elif isinstance(entry, (OptionEntry, ArgumentEntry)):
+         lines.append(f"\t{entry.text}")
+   return "\n".join(lines)
+
+
+# ###### Write "options-only" output ########################################
+def renderOptionsOnly(entries: Sequence[Entry], isSorted: bool = False) -> str:
+   """Render only option definitions without program names, arguments, or pipes (one per line)."""
+   lines: Final[list[str]] = []
+   seen: Final[set[str]]   = set()
+
+   for entry in entries:
+      if isinstance(entry, OptionEntry):
+         for opt in entry.optionsOnly:
+            if opt not in seen:
+               seen.add(opt)
+               lines.append(opt)
+
+   if isSorted:
+      lines.sort(key = sortOptionKey)
+
+   return "\n".join(lines)
+
+
+# ###### Write "usage-c" output #############################################
+def renderUsageC(
+   entries: Sequence[Entry],
+   firstProgramName: str,
+   withGettext: bool = False,
+) -> str:
+   """Generate a complete C usage() function with fprintf(stderr, ...) and C macros."""
+   lines: Final[list[str]] = list(cUsageHead)
+   if withGettext:
+      lines.extend(cUsageVariablesGettext)
+   else:
+      lines.extend(cUsageVariables)
+   lines.append("")
+
+   if withGettext:
+      lines.extend(cTranslatorsComment)
+
+   indent: Final[str]      = " " * 11
+   entryIndent: Final[str] = " " * 14
+   usageHeader: Final[str] = "%s" if withGettext else "Usage:"
+
+   if not entries:
+      if withGettext:
+         lines.append(f'   fprintf(stderr, HEADER("%s") "\\n\\n",\n{indent}gettext("Usage:"));')
+      else:
+         lines.append('   fprintf(stderr, HEADER("Usage:") "\\n\\n");')
+   else:
+      lines.append(f'   fprintf(stderr, HEADER("{usageHeader}") "\\n"')
+
+      arguments: Final[list[str]] = []
+      if withGettext:
+         arguments.append('gettext("Usage:")')
+
+      for entry in entries:
+         if isinstance(entry, CommandEntry):
+            if entry.name == firstProgramName:
+               arguments.append("program")
+               if entry.macroArgs:
+                  lines.append(f'{indent}CMD("%s") " " {entry.macroArgs} "\\n"')
+               else:
+                  lines.append(f'{indent}CMD("%s\\n")')
+            else:
+               if entry.macroArgs:
+                  lines.append(f'{indent}CMD("{entry.name}") " " {entry.macroArgs} "\\n"')
+               else:
+                  lines.append(f'{indent}CMD("{entry.name}\\n")')
+         elif isinstance(entry, OptionEntry):
+            lines.append(f"{entryIndent}ENTRY({entry.macroText})")
+         elif isinstance(entry, ArgumentEntry):
+            lines.append(f'{entryIndent}"\\t" {entry.macroText} "\\n"')
+
+      lines.append(f'{indent}"\\n"')
+      if arguments:
+         lines[-1] = lines[-1] + ","
+         argsList: Final[str] = ", ".join(arguments)
+         lines.append(f"{indent}{argsList});")
+      else:
+         lines[-1] = lines[-1] + ");"
+
+   infoExpr: Final[str] = f'gettext("{infoFooterPrintf}\\n")' if withGettext else f'"{infoFooterPrintf}\\n"'
+
+   if withGettext:
+      lines.extend(cInfoTranslatorsComment)
+
+   lines.append(f"   fprintf(stderr, {infoExpr},")
+   lines.append("           manpage, homepage, repository);")
+   lines.extend(cUsageTail)
+   return "\n".join(lines)
+
+
+# ###### Write "usage-c++" output ###########################################
+def renderUsageCpp(
+   entries: Sequence[Entry],
+   firstProgramName: str,
+   withGettext: bool = False,
+) -> str:
+   """Generate a complete C++ usage() function with std::cerr using C++ macros."""
+   lines: Final[list[str]] = list(cppUsageHead)
+   if withGettext:
+      lines.extend(cppUsageVariablesGettext)
+   else:
+      lines.extend(cppUsageVariables)
+   lines.append("")
+
+   if withGettext:
+      lines.extend(cppTranslatorsComment)
+
+   headerText: Final[str] = 'gettext("Usage:")' if withGettext else '"Usage:"'
+   infoExpr: Final[str]   = f'"{infoFooterBraced}"'
+
+   lines.append(f'   std::cerr << HEADER({headerText}) << "\\n"')
+
+   for entry in entries:
+      if isinstance(entry, CommandEntry):
+         progVar: str = "program" if entry.name == firstProgramName else f'"{entry.name}"'
+         if entry.macroArgs:
+            lines.append(f'             << CMD({progVar}) << " "\n                {entry.macroArgs} "\\n"')
+         else:
+            lines.append(f'             << CMD({progVar}) << "\\n"')
+      elif isinstance(entry, OptionEntry):
+         lines.append(f"                   ENTRY({entry.macroText})")
+      elif isinstance(entry, ArgumentEntry):
+         lines.append(f'                   "\\t" {entry.macroText} "\\n"')
+
+   lines.append('             << "\\n"')
+
+   formatFunction : str
+   if withGettext:
+      lines.extend(cppInfoTranslatorsComment)
+      formatFunction = 'formatText'
+   else:
+      formatFunction = 'std::format'
+   formatFunctionIndent : Final[str] = ' ' * (len(formatFunction) + 1)
+
+   if withGettext:
+      lines.append(f"             << {formatFunction}(gettext({infoExpr}),")
+   else:
+      lines.append(f"             << {formatFunction}({infoExpr},")
+   lines.append(f'                {formatFunctionIndent}manpage, homepage, repository) << "\\n";')
+   lines.extend(cppUsageTail)
+   return "\n".join(lines)
+
+
+# ###### Write "usage-shell" output #########################################
+def renderUsageShell(
+   entries: Sequence[Entry],
+   firstProgramName: str,
+   withGettext: bool = False,
+) -> str:
+   """Generate a complete Shell/Bash usage() function using a here-document."""
+   lines: Final[list[str]] = [
+      "# ###### Usage ##############################################################",
+      "usage () {",
+      '   local program="$1"',
+      '   local exitCode="$2"',
+      "   local header=$'\\x1b[4m'",
+      "   local cmd=$'\\x1b[1m'",
+   ]
+
+   usageHeader: Final[str] = (
+      '$(gettext "Usage:")' if withGettext else "Usage:"
+   )
+
+   bodyLines: Final[list[str]] = [
+      f"${{header}}{usageHeader}${{reset}}",
+   ]
+
+   for entry in entries:
+      if isinstance(entry, CommandEntry):
+         progToken: str = "${program}" if entry.name == firstProgramName else entry.name
+         if entry.args:
+            escapedArgs: str = (
+               entry.args.replace("\\", "\\\\")
+               .replace('"', '\\"')
+               .replace("$", "\\$")
+               .replace("`", "\\`")
+               .replace(styleBold, "${syn}")
+               .replace(styleUnderline, "${arg}")
+               .replace(styleReset, "${reset}")
+            )
+            bodyLines.append(f"${{cmd}}{progToken}${{reset}} {escapedArgs}")
+         else:
+            bodyLines.append(f"${{cmd}}{progToken}${{reset}}")
+      elif isinstance(entry, OptionEntry):
+         escapedOpt: str = (
+            entry.text.replace("\\", "\\\\")
+            .replace('"', '\\"')
+            .replace("$", "\\$")
+            .replace("`", "\\`")
+            .replace(styleBold, "${opt}")
+            .replace(styleUnderline, "${arg}")
+            .replace(styleReset, "${reset}")
+         )
+         escapedOpt = (
+            escapedOpt.replace("${opt}[${reset}", "${syn}[${reset}")
+            .replace("${opt}]${reset}", "${syn}]${reset}")
+            .replace("${opt}|${reset}", "${syn}|${reset}")
+            .replace("${opt}{${reset}", "${syn}{${reset}")
+            .replace("${opt}}${reset}", "${syn}}${reset}")
+         )
+         bodyLines.append(f"\t{escapedOpt}")
+      elif isinstance(entry, ArgumentEntry):
+         escapedArg: str = (
+            entry.text.replace("\\", "\\\\")
+            .replace('"', '\\"')
+            .replace("$", "\\$")
+            .replace("`", "\\`")
+            .replace(styleBold, "${syn}")
+            .replace(styleUnderline, "${arg}")
+            .replace(styleReset, "${reset}")
+         )
+         bodyLines.append(f"\t{escapedArg}")
+
+   bodyText: Final[str] = "\n".join(bodyLines)
+   hasOpt: Final[bool]  = "${opt}" in bodyText
+   hasArg: Final[bool]  = "${arg}" in bodyText
+   hasSyn: Final[bool]  = "${syn}" in bodyText
+
+   lines.append(f"{'   ' if hasOpt else '   # '}local opt=$'\\x1b[1m'")
+   lines.append(f"{'   ' if hasArg else '   # '}local arg=$'\\x1b[4m'")
+   lines.append(f"{'   ' if hasSyn else '   # '}local syn=$'\\x1b[1m'")
+   lines.append("   local reset=$'\\x1b[0m'")
+   lines.append('   local progname="${program##*/}"')
+   lines.append('   local manpage="${cmd}${progname%.*}${reset}"')
+
+   if withGettext:
+      lines.append('   local lrm=""')
+      lines.append('   local rlm=""')
+      lines.append("   # TRANSLATORS: Text direction: LTR (Left-to-Right) or RTL (Right-to-Left)")
+      lines.append('   if [ "$(gettext "LTR")" = "RTL" ] ; then')
+      lines.append("      lrm=$'\\xe2\\x80\\x8e'")
+      lines.append("      rlm=$'\\xe2\\x80\\x8f'")
+      lines.append("   fi")
+      lines.append('   local homepage="${lrm}"$\'[\\x1b[1m\\x1b]8;;@PROJECT_HOMEPAGE_URL@\\a@PROJECT_HOMEPAGE_URL@\\a\\x1b]8;;\\a\\x1b[0m]\'"${rlm}"')
+      lines.append('   local repository="${lrm}"$\'[\\x1b[1m\\x1b]8;;@PROJECT_SOURCE_URL@\\a@PROJECT_SOURCE_URL@\\a\\x1b]8;;\\a\\x1b[0m]\'"${rlm}"')
+   else:
+      lines.append("   local homepage=$'[\\x1b[1m\\x1b]8;;@PROJECT_HOMEPAGE_URL@\\a@PROJECT_HOMEPAGE_URL@\\a\\x1b]8;;\\a\\x1b[0m]'")
+      lines.append("   local repository=$'[\\x1b[1m\\x1b]8;;@PROJECT_SOURCE_URL@\\a@PROJECT_SOURCE_URL@\\a\\x1b]8;;\\a\\x1b[0m]'")
+
+   if withGettext:
+      lines.extend(shellTranslatorsComment)
+
+   lines.append("   cat >&2 <<EOF")
+   lines.extend(bodyLines)
+   lines.append("")
+   lines.append("EOF")
+
+   infoExpr: Final[str] = f'$(gettext "{infoFooterPrintf}")' if withGettext else infoFooterPrintf
+
+   if withGettext:
+      lines.extend(shellInfoTranslatorsComment)
+      lines.append("   # shellcheck disable=SC2059")
+   lines.append(f'   printf >&2 "{infoExpr}\\n" \\')
+   lines.append('      "${manpage}" "${homepage}" "${repository}"')
+   lines.extend(shellUsageTail)
+
+   return "\n".join(lines)
+
+
+# ###### Write "usage-python" output ########################################
+def renderUsagePython(
+   entries: Sequence[Entry],
+   firstProgramName: str,
+   withGettext: bool = False,
+) -> str:
+   """Generate a complete Python usage() function using an f-string block."""
+   lines: Final[list[str]] = list(pythonUsageHead)
+   if withGettext:
+      lines.extend(pythonUsageVariablesGettext)
+   else:
+      lines.extend(pythonUsageVariables)
+   lines.append("")
+
+   if withGettext:
+      lines.extend(pythonTranslatorsComment)
+
+   usageText: Final[str] = "Usage:"
+   usageExpr: Final[str] = f"{{gettext('{usageText}')}}" if withGettext else usageText
+
+   lines.append("   out.write(")
+   lines.append(f'      f"{{header}}{usageExpr}{{reset}}\\n"')
+
+   for entry in entries:
+      if isinstance(entry, CommandEntry):
+         progToken: str = "{program}" if entry.name == firstProgramName else entry.name
+         if entry.args:
+            escapedArgs: str = (
+               entry.args.replace("\\", "\\\\")
+               .replace('"', '\\"')
+               .replace(styleBold, "{syn}")
+               .replace(styleUnderline, "{arg}")
+               .replace(styleReset, "{reset}")
+            )
+            lines.append(f'      f"{{cmd}}{progToken}{{reset}} {escapedArgs}\\n"')
+         else:
+            lines.append(f'      f"{{cmd}}{progToken}{{reset}}\\n"')
+      elif isinstance(entry, OptionEntry):
+         escapedOpt: str = (
+            entry.text.replace("\\", "\\\\")
+            .replace('"', '\\"')
+            .replace(styleBold, "{opt}")
+            .replace(styleUnderline, "{arg}")
+            .replace(styleReset, "{reset}")
+         )
+         escapedOpt = (
+            escapedOpt.replace("{opt}[{reset}", "{syn}[{reset}")
+            .replace("{opt}]{reset}", "{syn}]{reset}")
+            .replace("{opt}|{reset}", "{syn}|{reset}")
+            .replace("{opt}{{{reset}", "{syn}{{{reset}")
+            .replace("{opt}}}{reset}", "{syn}}}{reset}")
+         )
+         lines.append(f'      f"\\t{escapedOpt}\\n"')
+      elif isinstance(entry, ArgumentEntry):
+         escapedArg: str = (
+            entry.text.replace("\\", "\\\\")
+            .replace('"', '\\"')
+            .replace(styleBold, "{syn}")
+            .replace(styleUnderline, "{arg}")
+            .replace(styleReset, "{reset}")
+         )
+         lines.append(f'      f"\\t{escapedArg}\\n"')
+
+   infoExpr: Final[str] = f"gettext({infoFooterBraced!r})" if withGettext else repr(infoFooterBraced)
+
+   lines.append('      f"\\n"')
+
+   if withGettext:
+      lines.extend(pythonInfoTranslatorsComment)
+
+   lines.append(f"      f\"{{{infoExpr}.format(manpage, homepage, repository)}}\\n\"")
+   lines.append("   )")
+   lines.extend(pythonUsageTail)
+   return "\n".join(lines)
+
+
+# ###### Write "usage-perl" output ##########################################
+def renderUsagePerl(
+   entries: Sequence[Entry],
+   firstProgramName: str,
+   withGettext: bool = False,
+) -> str:
+   """Generate a complete Perl usage() function using a here-document."""
+   lines: Final[list[str]] = [
+      "# ###### Usage ##############################################################",
+      "sub usage($$) {",
+      "   my ($program, $exitCode) = @_;",
+      '   my $header = "\\x1b[4m";',
+      '   my $cmd    = "\\x1b[1m";',
+   ]
+
+   usageHeaderToken: Final[str] = (
+      "${usageHeader}" if withGettext else "Usage:"
+   )
+
+   bodyLines: Final[list[str]] = [
+      f"${{header}}{usageHeaderToken}${{reset}}",
+   ]
+
+   for entry in entries:
+      if isinstance(entry, CommandEntry):
+         progToken: str = "${program}" if entry.name == firstProgramName else entry.name
+         if entry.args:
+            escapedArgs: str = (
+               entry.args.replace("\\", "\\\\")
+               .replace("@", "\\@")
+               .replace("$", "\\$")
+               .replace(styleBold, "${syn}")
+               .replace(styleUnderline, "${arg}")
+               .replace(styleReset, "${reset}")
+            )
+            bodyLines.append(f"${{cmd}}{progToken}${{reset}} {escapedArgs}")
+         else:
+            bodyLines.append(f"${{cmd}}{progToken}${{reset}}")
+      elif isinstance(entry, OptionEntry):
+         escapedOpt: str = (
+            entry.text.replace("\\", "\\\\")
+            .replace("@", "\\@")
+            .replace("$", "\\$")
+            .replace(styleBold, "${opt}")
+            .replace(styleUnderline, "${arg}")
+            .replace(styleReset, "${reset}")
+         )
+         escapedOpt = (
+            escapedOpt.replace("${opt}[${reset}", "${syn}[${reset}")
+            .replace("${opt}]${reset}", "${syn}]${reset}")
+            .replace("${opt}|${reset}", "${syn}|${reset}")
+            .replace("${opt}{${reset}", "${syn}{${reset}")
+            .replace("${opt}}${reset}", "${syn}}${reset}")
+         )
+         bodyLines.append(f"\t{escapedOpt}")
+      elif isinstance(entry, ArgumentEntry):
+         escapedArg: str = (
+            entry.text.replace("\\", "\\\\")
+            .replace("@", "\\@")
+            .replace("$", "\\$")
+            .replace(styleBold, "${syn}")
+            .replace(styleUnderline, "${arg}")
+            .replace(styleReset, "${reset}")
+         )
+         bodyLines.append(f"\t{escapedArg}")
+
+   bodyText: Final[str] = "\n".join(bodyLines)
+   hasOpt: Final[bool]  = "${opt}" in bodyText
+   hasArg: Final[bool]  = "${arg}" in bodyText
+   hasSyn: Final[bool]  = "${syn}" in bodyText
+
+   lines.append(f"{'   ' if hasOpt else '   # '}my $opt    = \"\\x1b[1m\";")
+   lines.append(f"{'   ' if hasArg else '   # '}my $arg    = \"\\x1b[4m\";")
+   lines.append(f"{'   ' if hasSyn else '   # '}my $syn    = \"\\x1b[1m\";")
+   lines.append('   my $reset  = "\\x1b[0m";')
+   lines.append('   my $progname = (split(m{/}, $program))[-1];')
+   lines.append('   $progname =~ s{\\.[^.]+$}{};')
+   lines.append('   my $manpage    = "${cmd}${progname}${reset}";')
+
+   if withGettext:
+      lines.append("   # TRANSLATORS: Text direction: LTR (Left-to-Right) or RTL (Right-to-Left)")
+      lines.append('   my $rtl = (gettext("LTR") eq "RTL");')
+      lines.append('   my $lrm = ($rtl ? "\\xe2\\x80\\x8e" : "");')
+      lines.append('   my $rlm = ($rtl ? "\\xe2\\x80\\x8f" : "");')
+      lines.append('   my $homepage   = "${lrm}[${cmd}\\x1b]8;;\\@PROJECT_HOMEPAGE_URL\\@\\a\\@PROJECT_HOMEPAGE_URL\\@\\a\\x1b]8;;\\a${reset}]${rlm}";')
+      lines.append('   my $repository = "${lrm}[${cmd}\\x1b]8;;\\@PROJECT_SOURCE_URL\\@\\a\\@PROJECT_SOURCE_URL\\@\\a\\x1b]8;;\\a${reset}]${rlm}";')
+   else:
+      lines.append('   my $homepage   = "[${cmd}\\x1b]8;;\\@PROJECT_HOMEPAGE_URL\\@\\a\\@PROJECT_HOMEPAGE_URL\\@\\a\\x1b]8;;\\a${reset}]";')
+      lines.append('   my $repository = "[${cmd}\\x1b]8;;\\@PROJECT_SOURCE_URL\\@\\a\\@PROJECT_SOURCE_URL\\@\\a\\x1b]8;;\\a${reset}]";')
+
+   lines.append("")
+
+   if withGettext:
+      lines.extend(perlTranslatorsComment)
+      lines.append('   my $usageHeader = gettext("Usage:");')
+
+   lines.append("   print STDERR <<EOF;")
+   lines.extend(bodyLines)
+   lines.append("")
+   lines.append("EOF")
+
+   infoExpr: Final[str] = f'gettext("{infoFooterPrintf}") . "\\n"' if withGettext else f'"{infoFooterPrintf}\\n"'
+
+   if withGettext:
+      lines.extend(perlInfoTranslatorsComment)
+
+   lines.append(f"   printf STDERR ({infoExpr},")
+   lines.append("                  $manpage, $homepage, $repository);")
+   lines.extend(perlUsageTail)
+
+   return "\n".join(lines)
+
+
+# ###### Write "usage-r" output #############################################
+def renderUsageR(
+   entries: Sequence[Entry],
+   firstProgramName: str,
+   withGettext: bool = False,
+) -> str:
+   """Generate a complete GNU R usage() function using cat(..., file = stderr(), sep = "")."""
+   def formatTokensToR(text: str, isOption: bool = False, isCommand: bool = False, progVar: str = "") -> str:
+      escaped: str = text.replace("\\", "\\\\").replace('"', '\\"')
+      escaped = (
+         escaped.replace(styleBold, "@@@OPT@@@")
+         .replace(styleUnderline, "@@@ARG@@@")
+         .replace(styleReset, "@@@RESET@@@")
+      )
+      escaped = (
+         escaped.replace("@@@OPT@@@[@@@RESET@@@", "@@@SYN@@@[@@@RESET@@@")
+         .replace("@@@OPT@@@]@@@RESET@@@", "@@@SYN@@@]@@@RESET@@@")
+         .replace("@@@OPT@@@|@@@RESET@@@", "@@@SYN@@@|@@@RESET@@@")
+         .replace("@@@OPT@@@\\{@@@RESET@@@", "@@@SYN@@@\\{@@@RESET@@@")
+         .replace("@@@OPT@@@\\}@@@RESET@@@", "@@@SYN@@@\\}@@@RESET@@@")
+         .replace("@@@OPT@@@{@@@RESET@@@", "@@@SYN@@@{@@@RESET@@@")
+         .replace("@@@OPT@@@}@@@RESET@@@", "@@@SYN@@@}@@@RESET@@@")
+      )
+      pattern: Final[re.Pattern[str]] = re.compile(r"(@@@OPT@@@|@@@SYN@@@|@@@ARG@@@|@@@RESET@@@)")
+      rawTokens: Final[list[str]]     = pattern.split(escaped)
+
+      varMap: Final[dict[str, str]] = {
+         "@@@OPT@@@":   "opt",
+         "@@@SYN@@@":   "syn",
+         "@@@ARG@@@":   "arg",
+         "@@@RESET@@@": "reset",
+      }
+
+      pieces: list[str] = []
+      if isCommand:
+         pieces.extend(["cmd", progVar, "reset"])
+         if text.strip():
+            pieces.append('" "')
+
+      if isOption:
+         pieces.append('"\\t"')
+
+      for t in rawTokens:
+         if not t:
+            continue
+         if t in varMap:
+            pieces.append(varMap[t])
+         else:
+            pieces.append(f'"{t}"')
+
+      combined: list[str] = []
+      for p in pieces:
+         if combined and combined[-1].startswith('"') and combined[-1].endswith('"') and p.startswith('"') and p.endswith('"'):
+            combined[-1] = f'"{combined[-1][1:-1]}{p[1:-1]}"'
+         else:
+            combined.append(p)
+
+      combined.append('"\\n"')
+      if len(combined) >= 2 and combined[-2].startswith('"') and combined[-2].endswith('"'):
+         lastStr: str = combined[-2][1:-1] + combined[-1][1:-1]
+         combined.pop()
+         combined[-1] = f'"{lastStr}"'
+
+      return ", ".join(combined)
+
+   bodyLines: list[str] = []
+   for entry in entries:
+      if isinstance(entry, CommandEntry):
+         progToken: str = "program" if entry.name == firstProgramName else f'"{entry.name}"'
+         bodyLines.append(formatTokensToR(entry.args, isCommand = True, progVar = progToken))
+      elif isinstance(entry, OptionEntry):
+         bodyLines.append(formatTokensToR(entry.text, isOption = True))
+      elif isinstance(entry, ArgumentEntry):
+         bodyLines.append(formatTokensToR(f"\t{entry.text}"))
+
+   bodyFull: Final[str] = "\n".join(bodyLines)
+   hasOpt: Final[bool]  = bool(re.search(r"\bopt\b", bodyFull))
+   hasArg: Final[bool]  = bool(re.search(r"\barg\b", bodyFull))
+   hasSyn: Final[bool]  = bool(re.search(r"\bsyn\b", bodyFull))
+
+   lines: Final[list[str]] = list(rUsageHead)
+   lines.append(f"{'   ' if hasOpt else '   # '}opt    <- \"\\x1b[1m\"")
+   lines.append(f"{'   ' if hasArg else '   # '}arg    <- \"\\x1b[4m\"")
+   lines.append(f"{'   ' if hasSyn else '   # '}syn    <- \"\\x1b[1m\"")
+   lines.append('   reset  <- "\\x1b[0m"')
+   lines.append('   progname <- basename(program)')
+   lines.append('   progname <- sub("\\\\.[^.]+$", "", progname)')
+   lines.append('   manpage  <- paste0(cmd, progname, reset)')
+
+   if withGettext:
+      lines.append("   # TRANSLATORS: Text direction: LTR (Left-to-Right) or RTL (Right-to-Left)")
+      lines.append('   rtl <- (gettext("LTR") == "RTL")')
+      lines.append('   lrm <- if (rtl) "\\xe2\\x80\\x8e" else ""')
+      lines.append('   rlm <- if (rtl) "\\xe2\\x80\\x8f" else ""')
+      lines.append('   homepage   <- paste0(lrm, "[\\x1b[1m\\x1b]8;;@PROJECT_HOMEPAGE_URL@\\a@PROJECT_HOMEPAGE_URL@\\a\\x1b]8;;\\a\\x1b[0m]", rlm)')
+      lines.append('   repository <- paste0(lrm, "[\\x1b[1m\\x1b]8;;@PROJECT_SOURCE_URL@\\a@PROJECT_SOURCE_URL@\\a\\x1b]8;;\\a\\x1b[0m]", rlm)')
+      lines.append("")
+      lines.extend(rTranslatorsComment)
+      lines.append('   usageHeader <- gettext("Usage:")')
+   else:
+      lines.append('   homepage   <- "[\\x1b[1m\\x1b]8;;@PROJECT_HOMEPAGE_URL@\\a@PROJECT_HOMEPAGE_URL@\\a\\x1b]8;;\\a\\x1b[0m]"')
+      lines.append('   repository <- "[\\x1b[1m\\x1b]8;;@PROJECT_SOURCE_URL@\\a@PROJECT_SOURCE_URL@\\a\\x1b]8;;\\a\\x1b[0m]"')
+      lines.append('   usageHeader <- "Usage:"')
+
+   lines.append("   cat(")
+   lines.append('      header, usageHeader, reset, "\\n",')
+   for bl in bodyLines:
+      lines.append(f"      {bl},")
+   lines.append('      "\\n",')
+   lines.append('      file = stderr(), sep = ""')
+   lines.append("   )")
+
+   infoExpr: Final[str] = f'gettext("{infoFooterPrintf}\\n")' if withGettext else f'"{infoFooterPrintf}\\n"'
+
+   if withGettext:
+      lines.extend(rInfoTranslatorsComment)
+
+   lines.append(f"   cat(sprintf({infoExpr},")
+   lines.append("               manpage, homepage, repository),")
+   lines.append("       file = stderr())")
+   lines.extend(rUsageTail)
+
+   return "\n".join(lines)
+
+
+# ###### Write output #######################################################
+def renderOutput(
+   entries: Sequence[Entry],
+   firstProgramName: str,
+   outputFormat: str,
+   withGettext: bool   = False,
+   withBlockTags: bool = False,
+   isSorted: bool      = False,
+) -> str:
+   """Route entries to the requested output formatter and optionally wrap in block tags."""
+   fmt: Final[str] = outputFormat.strip().lower()
+   result: str
+
+   if fmt == "syntax":
+      result = renderSyntax(entries)
+   elif fmt == "options-only":
+      result = renderOptionsOnly(entries, isSorted = isSorted)
+   elif fmt == "usage-c":
+      result = renderUsageC(entries, firstProgramName, withGettext = withGettext)
+   elif fmt in ("usage-c++", "usage-cpp"):
+      result = renderUsageCpp(entries, firstProgramName, withGettext = withGettext)
+   elif fmt in ("usage-shell", "usage-bash"):
+      result = renderUsageShell(entries, firstProgramName, withGettext = withGettext)
+   elif fmt in ("usage-python", "usage-py"):
+      result = renderUsagePython(entries, firstProgramName, withGettext = withGettext)
+   elif fmt in ("usage-perl", "usage-pl"):
+      result = renderUsagePerl(entries, firstProgramName, withGettext = withGettext)
+   elif fmt in ("usage-r", "usage-R"):
+      result = renderUsageR(entries, firstProgramName, withGettext = withGettext)
+   else:
+      raise ValueError(
+         f"Unsupported format '{outputFormat}'. "
+         f"Supported: 'syntax', 'options-only', 'usage-c', 'usage-c++', 'usage-shell', 'usage-perl', 'usage-python', 'usage-r'."
+      )
+
+   if withBlockTags:
+      tagComment: Final[str] = (
+         "#" if fmt in ("usage-shell", "usage-bash", "usage-perl", "usage-pl", "usage-python", "usage-py", "usage-r", "usage-R") else "//"
+      )
+      return (
+         f"{tagComment} ------ BEGIN-OF-USAGE-BLOCK ------\n"
+         f"{result}\n"
+         f"{tagComment} ------ END-OF-USAGE-BLOCK ------"
+      )
+
+   return result
+
+
+# ###### Arguments parser ###################################################
+def buildParser() -> argparse.ArgumentParser:
+   """Build command-line arguments."""
+   parser: Final[argparse.ArgumentParser] = argparse.ArgumentParser(
+      description = "Extract and format options from an mdoc manpage file.",
+      add_help    = False
+   )
+   parser.add_argument(
+      "manpage",
+      type    = Path,
+      nargs   = "?",
+      default = None,
+      help    = "Path to the manpage file."
+   )
+   parser.add_argument(
+      "-b", "--with-block-tags",
+      dest    = "withBlockTags",
+      action  = "store_true",
+      default = False,
+      help    = "Add begin and end block tag comments around the usage function output."
+   )
+   parser.add_argument(
+      "-F", "--format",
+      dest    = "format",
+      default = defaultFormat,
+      choices = list(supportedFormats),
+      help    = (
+         "Output format: 'syntax' (default), 'options-only', 'usage-c', "
+         "'usage-c++', 'usage-shell', 'usage-perl', 'usage-python', or 'usage-r'."
+      )
+   )
+   parser.add_argument(
+      "-g", "--with-gettext",
+      dest    = "withGettext",
+      action  = "store_true",
+      default = False,
+      help    = (
+         'Use gettext("Usage:") for internationalization in "usage-c", '
+         '"usage-c++", "usage-shell", "usage-perl", "usage-python", and "usage-r" output.'
+      )
+   )
+   parser.add_argument(
+      "-s", "--sorted",
+      dest    = "isSorted",
+      action  = "store_true",
+      default = False,
+      help    = "Sort option lines per program name alphabetically (short options first, then long options)."
+   )
+   parser.add_argument(
+      "-h", "--help",
+      dest    = "help",
+      action  = "store_true",
+      default = False,
+      help    = "Display command-line syntax and option summary, then exit."
+   )
+   return parser
+
+
+# ###### Main program #######################################################
+def main(argv: Sequence[str] | None = None) -> int:
+   parser: Final[argparse.ArgumentParser] = buildParser()
+   args: Final[argparse.Namespace]        = parser.parse_args(argv)
+
+   if args.help:
+      usage(0)
+
+   if args.manpage is None:
+      sys.stderr.write("ERROR: Missing manpage argument!\n\n")
+      usage(1)
+
+   if not args.manpage.is_file():
+      sys.stderr.write(f"ERROR: File not found: '{args.manpage}'\n")
+      return 1
+
+   try:
+      rawEntries, firstProgramName = parseManpage(args.manpage)
+      entries: Final[Sequence[Entry]] = (
+         sortEntries(rawEntries) if args.isSorted else rawEntries
+      )
+
+      output: Final[str] = renderOutput(
+         entries,
+         firstProgramName = firstProgramName,
+         outputFormat     = args.format,
+         withGettext      = args.withGettext,
+         withBlockTags    = args.withBlockTags,
+         isSorted         = args.isSorted,
+      )
+      if output:
+         print(output)
+   except Exception as err:
+      sys.stderr.write(f"ERROR: {err}\n")
+      return 1
+
+   return 0
+
+
+if __name__ == "__main__":
+   sys.exit(main())
