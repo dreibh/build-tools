@@ -1031,7 +1031,10 @@ def renderUsageCpp(
       formatFunction = 'std::format'
    formatFunctionIndent : Final[str] = ' ' * (len(formatFunction) + 1)
 
-   lines.append(f"             << {formatFunction}({infoExpr},")
+   if withGettext:
+      lines.append(f"             << {formatFunction}(gettext({infoExpr}),")
+   else:
+      lines.append(f"             << {formatFunction}({infoExpr},")
    lines.append(f'                {formatFunctionIndent}manpage, homepage, repository) << "\\n";')
    lines.extend(cppUsageTail)
    return "\n".join(lines)
