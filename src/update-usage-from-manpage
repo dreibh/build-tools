@@ -77,7 +77,7 @@ while [ $# -gt 0 ] ; do
       echo >&2 "ERROR: Cannot find source for manpage ${manpage}!"
       exit 1
    fi
-   if grep -qE "TEXTDOMAIN|bindtextdomain" "${directory}/${source}" ; then
+   if grep -qE "TEXTDOMAIN|bindtextdomain|gettext" "${directory}/${source}" ; then
       options+=( "--with-gettext" )
    fi
 
