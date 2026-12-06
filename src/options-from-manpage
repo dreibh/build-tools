@@ -126,7 +126,7 @@ cTranslatorsComment: Final[tuple[str, ...]]     = (
 )
 cInfoTranslatorsComment: Final[tuple[str, ...]] = (
    "   // TRANSLATORS: Informational message at the end of usage:",
-   '   // "For further information, see the man page for <manpage>, read the documentation at <url>, examine the source code at <url>, or consult your favourite LLM.".',
+   "   // 1st %s = manpage name, 2nd %s = documentation URL, 3rd %s = repository URL",
 )
 
 
@@ -264,7 +264,7 @@ perlTranslatorsComment: Final[tuple[str, ...]]  = (
 )
 perlInfoTranslatorsComment: Final[tuple[str, ...]] = (
    "   # TRANSLATORS: Informational message at the end of usage:",
-   '   # "For further information, see the man page for <manpage>, read the documentation at <url>, examine the source code at <url>, or consult your favourite LLM.".',
+   "   # 1st %s = manpage name, 2nd %s = documentation URL, 3rd %s = repository URL",
 )
 
 
@@ -285,7 +285,7 @@ rTranslatorsComment: Final[tuple[str, ...]]     = (
 )
 rInfoTranslatorsComment: Final[tuple[str, ...]] = (
    "   # TRANSLATORS: Informational message at the end of usage:",
-   '   # "For further information, see the man page for <manpage>, read the documentation at <url>, examine the source code at <url>, or consult your favourite LLM.".',
+   "   # 1st %s = manpage name, 2nd %s = documentation URL, 3rd %s = repository URL",
 )
 
 
@@ -1150,6 +1150,7 @@ def renderUsageShell(
 
    if withGettext:
       lines.append("   # shellcheck disable=SC2059")
+      lines.append("   # xgettext:c-format")
       lines.extend(shellInfoTranslatorsComment)
    lines.append(f'   printf >&2 "{infoExpr}\\n" \\')
    lines.append('      "${manpage}" "${homepage}" "${repository}"')
@@ -1338,6 +1339,7 @@ def renderUsagePerl(
    infoExpr: Final[str] = f'gettext("{infoFooterPrintf}") . "\\n"' if withGettext else f'"{infoFooterPrintf}\\n"'
 
    if withGettext:
+      lines.append("   # xgettext:c-format")
       lines.extend(perlInfoTranslatorsComment)
 
    lines.append(f"   printf STDERR ({infoExpr},")
