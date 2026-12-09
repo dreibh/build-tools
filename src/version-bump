@@ -28,6 +28,7 @@
 #
 # Contact: thomas.dreibholz@gmail.com
 
+import getopt
 import locale
 import re
 import signal
@@ -52,6 +53,18 @@ from typing import BinaryIO, Final, Never, Self, TextIO
 # (See https://www.debian.org/doc/debian-policy/ for latest version!)
 DEBIAN_STANDARDS_VERSION : Final[str]              = '4.7.4'
 DEFAULT_EXTRA_VERSION    : Final[str]              = '~alpha1.0'
+
+SHORT_OPTIONS            : Final[str]              = 'hvMmper'
+LONG_OPTIONS             : Final[list[str]]        = [
+   'help',
+   'version',
+   'major',
+   'minor',
+   'patch',
+   'extra=',
+   'release',
+   'distribution='
+]
 
 PACKAGING_CONF_FILE      : Final[Path]             = Path('packaging.conf')
 CMAKE_FILE               : Final[Path]             = Path('CMakeLists.txt')
@@ -176,13 +189,46 @@ def warn(message : str) -> None:
    sys.stderr.write(f'WARNING: {message}\n')
 
 
-# ###### Return CLI usage string ############################################
-def usageText(programName : str) -> str:
-   return (
-      f'Usage: {programName} '
-      '[-M|--major | -m|--minor | -p|--patch | -e|--extra|--extra=label | -r|--release] '
-      '[--distribution=Ubuntu/Debian distribution] [-h|--help]\n'
+# ###### Version ############################################################
+def version() -> Never:
+   sys.stdout.write('version-bump @PROJECT_VERSION_MAJOR@.@PROJECT_VERSION_MINOR@.@PROJECT_VERSION_PATCH@\n')
+   sys.exit(0)
+
+
+# ------ BEGIN-OF-USAGE-BLOCK ------
+# ###### Usage ##############################################################
+def usage(program : str, exitCode : int) -> Never:
+   header     : Final[str] = '\x1b[4m'
+   cmd        : Final[str] = '\x1b[1m'
+   opt        : Final[str] = '\x1b[1m'
+   arg        : Final[str] = '\x1b[4m'
+   syn        : Final[str] = '\x1b[1m'
+   reset      : Final[str] = '\x1b[0m'
+   progname   : Final[str] = Path(program).stem
+   manpage    : Final[str] = f'{cmd}{progname}{reset}'
+   homepage   : Final[str] = '[\x1b[1m\x1b]8;;@PROJECT_HOMEPAGE_URL@\a@PROJECT_HOMEPAGE_URL@\x1b]8;;\a\x1b[0m]'
+   repository : Final[str] = '[\x1b[1m\x1b]8;;@PROJECT_SOURCE_URL@\a@PROJECT_SOURCE_URL@\x1b]8;;\a\x1b[0m]'
+   sys.stderr.write(
+      f'{header}Usage:{reset}\n'
+      f'{cmd}{program}{reset}\n'
+      f'\t{syn}[{reset}{opt}-M{reset} {syn}|{reset} {opt}--major{reset}{syn}]{reset}\n'
+      f'\t{syn}[{reset}{opt}-m{reset} {syn}|{reset} {opt}--minor{reset}{syn}]{reset}\n'
+      f'\t{syn}[{reset}{opt}-p{reset} {syn}|{reset} {opt}--patch{reset}{syn}]{reset}\n'
+      f'\t{syn}[{reset}{opt}-e{reset} {syn}|{reset} {opt}--extra{reset} {syn}|{reset} {opt}--extra={reset}{arg}label{reset}{syn}]{reset}\n'
+      f'\t{syn}[{reset}{opt}-r{reset} {syn}|{reset} {opt}--release{reset}{syn}]{reset}\n'
+      f'\t{syn}[{reset}{opt}--distribution{reset} {arg}distribution{reset}{syn}]{reset}\n'
+      f'{cmd}{program}{reset}\n'
+      f'\t{syn}[{reset}{opt}-h{reset} {syn}|{reset} {opt}--help{reset}{syn}]{reset}\n'
+      f'{cmd}{program}{reset}\n'
+      f'\t{syn}[{reset}{opt}-v{reset} {syn}|{reset} {opt}--version{reset}{syn}]{reset}\n'
+      '\n'
+      f'For further information, see the man page for {manpage}, '
+      f'read the documentation at {homepage}, '
+      f'examine the source code at {repository}, '
+      'or consult your favourite LLM.\n'
    )
+   sys.exit(exitCode)
+# ------ END-OF-USAGE-BLOCK ------
 
 
 # ###### Handle termination signal ##########################################
@@ -388,7 +434,7 @@ class StagingManager:
       tempPath : Path
       for tempPath in self._tempFiles:
          try:
-            tempPath.unlink(missing_ok=True)
+            tempPath.unlink(missing_ok = True)
          except OSError as e:
             warn(f'Unable to remove temporary file {tempPath}: {e}')
 
@@ -397,7 +443,7 @@ class StagingManager:
 def readLines(path : Path) -> list[str]:
    f : TextIO
    try:
-      with path.open('r', encoding='utf-8') as f:
+      with path.open('r', encoding = 'utf-8') as f:
          lines : list[str] = f.readlines()
          return lines
    except OSError as e:
@@ -449,7 +495,7 @@ def readDebian() -> DebianTarget | None:
 
    package           : str     = m.group(1)
    epoch             : str     = m.group(2) or ''
-   version           : Version = Version(int(m.group(3)), int(m.group(4)), int(m.group(5)), m.group(6) or '')
+   versionObj        : Version = Version(int(m.group(3)), int(m.group(4)), int(m.group(5)), m.group(6) or '')
    packagingRevision : str     = m.group(7)
    distribution      : str     = m.group(8)
 
@@ -478,7 +524,7 @@ def readDebian() -> DebianTarget | None:
       controlLines      = controlLines,
       package           = package,
       epoch             = epoch,
-      version           = version,
+      version           = versionObj,
       packagingRevision = packagingRevision,
       distribution      = distribution,
       standardsVersion  = standardsVersion,
@@ -495,28 +541,28 @@ def readRpm() -> RPMTarget | None:
       found : str = ', '.join(str(p) for p in specFiles)
       fail(f'Multiple RPM spec files found: {found}!')
 
-   specPath : Path                 = specFiles[0]
-   lines    : list[str]            = readLines(specPath)
-   package  : str | None           = None
-   version  : Version | None       = None
-   release  : str | None           = None
-   m        : re.Match[str] | None = None
-   line     : str
+   specPath   : Path                 = specFiles[0]
+   lines      : list[str]            = readLines(specPath)
+   package    : str | None           = None
+   versionObj : Version | None       = None
+   release    : str | None           = None
+   m          : re.Match[str] | None = None
+   line       : str
 
    for line in lines:
       if RE_RPM_CHANGELOG.match(line) is not None:
          break
       if (m := RE_RPM_VERSION.match(line)) is not None:
-         version = Version(int(m.group(2)), int(m.group(3)), int(m.group(4)), m.group(5) or '')
+         versionObj = Version(int(m.group(2)), int(m.group(3)), int(m.group(4)), m.group(5) or '')
       elif (m := RE_RPM_RELEASE.match(line)) is not None:
-         release = m.group(2)
+         release    = m.group(2)
       elif (m := RE_RPM_NAME.match(line)) is not None:
-         package = m.group(2)
+         package    = m.group(2)
 
-   if (package is None) or (version is None) or (release is None):
+   if (package is None) or (versionObj is None) or (release is None):
       requiredFields : tuple[tuple[str, object], ...] = (
          ('Name',    package),
-         ('Version', version),
+         ('Version', versionObj),
          ('Release', release),
       )
       missing : list[str] = [name for name, val in requiredFields if val is None]
@@ -526,7 +572,7 @@ def readRpm() -> RPMTarget | None:
       path    = specPath,
       lines   = lines,
       package = package,
-      version = version,
+      version = versionObj,
       release = release
    )
 
@@ -536,27 +582,27 @@ def readApk(path : Path = APK_FILE) -> APKTarget | None:
    if not path.is_file():
       return None
 
-   lines   : list[str]            = readLines(path)
-   package : str | None           = None
-   version : Version | None       = None
-   release : str | None           = None
-   m       : re.Match[str] | None = None
-   line    : str
+   lines      : list[str]            = readLines(path)
+   package    : str | None           = None
+   versionObj : Version | None       = None
+   release    : str | None           = None
+   m          : re.Match[str] | None = None
+   line       : str
 
    for line in lines:
       if RE_APK_FUNCTION.match(line) is not None:
          break
       if (m := RE_APK_VERSION.match(line)) is not None:
-         version = Version(int(m.group(3)), int(m.group(4)), int(m.group(5)), m.group(6) or '')
+         versionObj = Version(int(m.group(3)), int(m.group(4)), int(m.group(5)), m.group(6) or '')
       elif (m := RE_APK_RELEASE.match(line)) is not None:
-         release = m.group(3)
+         release    = m.group(3)
       elif (m := RE_APK_NAME.match(line)) is not None:
-         package = m.group(3)
+         package    = m.group(3)
 
-   if (package is None) or (version is None) or (release is None):
+   if (package is None) or (versionObj is None) or (release is None):
       requiredFields : tuple[tuple[str, object], ...] = (
          ('pkgname', package),
-         ('pkgver',  version),
+         ('pkgver',  versionObj),
          ('pkgrel',  release),
       )
       missing : list[str] = [name for name, val in requiredFields if val is None]
@@ -566,7 +612,7 @@ def readApk(path : Path = APK_FILE) -> APKTarget | None:
       path    = path,
       lines   = lines,
       package = package,
-      version = version,
+      version = versionObj,
       release = release
    )
 
@@ -576,22 +622,22 @@ def readFreebsd(path : Path = FREEBSD_MAKEFILE) -> FreeBSDTarget | None:
    if not path.is_file():
       return None
 
-   lines   : list[str]            = readLines(path)
-   version : Version | None       = None
-   m       : re.Match[str] | None = None
-   line    : str
+   lines      : list[str]            = readLines(path)
+   versionObj : Version | None       = None
+   m          : re.Match[str] | None = None
+   line       : str
 
    for line in lines:
       if (m := RE_FREEBSD_VERSION.match(line)) is not None:
-         version = Version(int(m.group(2)), int(m.group(3)), int(m.group(4)), m.group(5) or '')
+         versionObj = Version(int(m.group(2)), int(m.group(3)), int(m.group(4)), m.group(5) or '')
 
-   if version is None:
+   if versionObj is None:
       fail(f'Unable to detect DISTVERSION in {path}!')
 
    return FreeBSDTarget(
       path    = path,
       lines   = lines,
-      version = version
+      version = versionObj
    )
 
 
@@ -600,25 +646,25 @@ def readNetbsd(path : Path = NETBSD_MAKEFILE) -> NetBSDTarget | None:
    if not path.is_file():
       return None
 
-   lines   : list[str]            = readLines(path)
-   package : str | None           = None
-   version : Version | None       = None
-   m       : re.Match[str] | None = None
-   line    : str
+   lines      : list[str]            = readLines(path)
+   package    : str | None           = None
+   versionObj : Version | None       = None
+   m          : re.Match[str] | None = None
+   line       : str
 
    for line in lines:
       if (m := RE_NETBSD_VERSION.match(line)) is not None:
-         package = m.group(2)
-         version = Version(int(m.group(3)), int(m.group(4)), int(m.group(5)), m.group(6) or '')
+         package    = m.group(2)
+         versionObj = Version(int(m.group(3)), int(m.group(4)), int(m.group(5)), m.group(6) or '')
 
-   if (package is None) or (version is None):
+   if (package is None) or (versionObj is None):
       fail(f'Unable to detect DISTNAME package and version in {path}!')
 
    return NetBSDTarget(
       path    = path,
       lines   = lines,
       package = package,
-      version = version
+      version = versionObj
    )
 
 
@@ -644,10 +690,10 @@ def readBrew() -> BrewTarget | None:
       if RE_BREW_BODY_START.match(line) is not None:
          break
       if (formulaClass is None) and ((m := RE_BREW_CLASS.match(line)) is not None):
-         formulaClass = m.group(1)
+         formulaClass    = m.group(1)
       elif (m := RE_BREW_URL.match(line)) is not None:
-         package    = m.group(4)
-         urlVersion = Version(int(m.group(5)), int(m.group(6)), int(m.group(7)), m.group(8) or '')
+         package         = m.group(4)
+         urlVersion      = Version(int(m.group(5)), int(m.group(6)), int(m.group(7)), m.group(8) or '')
       elif (m := RE_BREW_VERSION.match(line)) is not None:
          explicitVersion = Version(int(m.group(3)), int(m.group(4)), int(m.group(5)), m.group(6) or '')
 
@@ -722,24 +768,24 @@ def readAutoconf() -> list[AutoconfTarget]:
    for path in AUTOCONF_FILES:
       if not path.is_file():
          continue
-      lines   : list[str]            = readLines(path)
-      package : str | None           = None
-      version : Version | None       = None
-      m       : re.Match[str] | None = None
-      line    : str
+      lines      : list[str]            = readLines(path)
+      package    : str | None           = None
+      versionObj : Version | None       = None
+      m          : re.Match[str] | None = None
+      line       : str
       for line in lines:
          if (m := RE_AUTOCONF_VERSION.match(line)) is not None:
-            package = m.group(2)
-            version = Version(int(m.group(4)), int(m.group(5)), int(m.group(6)), m.group(7) or '')
+            package    = m.group(2)
+            versionObj = Version(int(m.group(4)), int(m.group(5)), int(m.group(6)), m.group(7) or '')
             break
-      if (package is None) or (version is None):
+      if (package is None) or (versionObj is None):
          fail(f'Unable to detect AC_INIT package and version in {path}!')
       targets.append(
          AutoconfTarget(
             path    = path,
             lines   = lines,
             package = package,
-            version = version
+            version = versionObj
          )
       )
 
@@ -759,12 +805,12 @@ def readVersionFile(path : Path = VERSION_FILE) -> VersionFileTarget | None:
    if m is None:
       fail(f'Unable to detect package and version in {path}!')
 
-   package : str     = m.group(1)
-   version : Version = Version(int(m.group(2)), int(m.group(3)), int(m.group(4)), m.group(5) or '')
+   package    : str     = m.group(1)
+   versionObj : Version = Version(int(m.group(2)), int(m.group(3)), int(m.group(4)), m.group(5) or '')
    return VersionFileTarget(
       path    = path,
       package = package,
-      version = version
+      version = versionObj
    )
 
 
@@ -774,9 +820,9 @@ def resolveDebianItp(package : str, itp : int) -> int | None:
    sys.stdout.flush()
    url : Final[str] = f'{ITP_TRACKER_BASE_URL}/{package}'
    try:
-      with urllib.request.urlopen(url, timeout=ITP_TRACKER_TIMEOUT) as response:
+      with urllib.request.urlopen(url, timeout = ITP_TRACKER_TIMEOUT) as response:
          rawData  : bytes = response.read()
-         contents : str   = rawData.decode('utf-8', errors='replace')
+         contents : str   = rawData.decode('utf-8', errors = 'replace')
       if RE_DEBIAN_PACKAGE_GONE.search(contents) is not None:
          sys.stdout.write('GONE!\n')
          return itp
@@ -1095,14 +1141,71 @@ def promptYesNo(question : str) -> bool:
    return answer in ('y', 'yes')
 
 
+# ###### Parse command-line arguments via GNU getopt ########################
+def parseArguments(argv : list[str]) -> list[tuple[str, str]]:
+   # Python's getopt module lacks GNU '::' optional-argument syntax; rewrite
+   # standalone '--extra' before '--' to '--extra=' while '-e' takes no arg.
+   normalizedArgs  : list[str] = []
+   afterDoubleDash : bool      = False
+   rawArg          : str
+   for rawArg in argv[1:]:
+      if afterDoubleDash:
+         normalizedArgs.append(rawArg)
+      elif rawArg == '--':
+         afterDoubleDash = True
+         normalizedArgs.append(rawArg)
+      elif rawArg == '--extra':
+         normalizedArgs.append('--extra=')
+      else:
+         normalizedArgs.append(rawArg)
+
+   options       : list[tuple[str, str]]
+   remainingArgs : list[str]
+   try:
+      options, remainingArgs = getopt.gnu_getopt(normalizedArgs, SHORT_OPTIONS, LONG_OPTIONS)
+   except getopt.GetoptError as e:
+      sys.stderr.write(f'ERROR: {e}!\n')
+      usage(argv[0], 1)
+
+   actions : list[tuple[str, str]] = []
+   opt     : str
+   optArg  : str
+   for opt, optArg in options:
+      match opt:
+         case '-h' | '--help':
+            usage(argv[0], 0)
+         case '-v' | '--version':
+            version()
+         case '-M' | '--major':
+            actions.append(('major', ''))
+         case '-m' | '--minor':
+            actions.append(('minor', ''))
+         case '-p' | '--patch':
+            actions.append(('patch', ''))
+         case '-e' | '--extra':
+            actions.append(('extra', optArg))
+         case '-r' | '--release':
+            actions.append(('release', ''))
+         case '--distribution':
+            if not optArg:
+               fail('Empty distribution specified for --distribution!')
+            actions.append(('distribution', optArg))
+
+   if len(remainingArgs) > 0:
+      sys.stderr.write(f'ERROR: Unexpected argument {remainingArgs[0]}!\n')
+      usage(argv[0], 1)
+
+   return actions
+
+
 # ###### Main program #######################################################
 def main() -> int:
    locale.setlocale(locale.LC_TIME, 'C')
 
-   if any(cliArg in ('-h', '--help') for cliArg in sys.argv[1:]):
-      sys.stdout.write(usageText(sys.argv[0]))
-      return 0
+   # ====== Handle arguments ================================================
+   actions : Final[list[tuple[str, str]]] = parseArguments(sys.argv)
 
+   # ====== Read build and packaging configurations =========================
    config          : Final[PackagingConfig]          = readPackagingConf()
    debian          : Final[DebianTarget | None]      = readDebian()
    rpm             : Final[RPMTarget | None]         = readRpm()
@@ -1191,37 +1294,30 @@ def main() -> int:
       if brew.version != buildVersion:
          warn(f'Homebrew formula version ({brew.version}) does not match build version ({buildVersion})!')
 
-   # ------ Parse CLI bump options ------------------------------------------
+   # ------ Apply CLI bump actions ------------------------------------------
    newVersion      : Version    = buildVersion.copy()
    newDistribution : str | None = debian.distribution if debian is not None else None
-   arg             : str
+   actionName      : str
+   actionValue     : str
 
-   for arg in sys.argv[1:]:
-      match arg:
-         case '-M' | '--major':
+   for actionName, actionValue in actions:
+      match actionName:
+         case 'major':
             newVersion.bumpMajor()
-         case '-m' | '--minor':
+         case 'minor':
             newVersion.bumpMinor()
-         case '-p' | '--patch':
+         case 'patch':
             newVersion.bumpPatch()
-         case '-e' | '--extra':
-            newVersion.bumpExtra('')
-         case _ if arg.startswith('--extra='):
-            newVersion.bumpExtra(arg.removeprefix('--extra='))
-         case '-r' | '--release':
+         case 'extra':
+            newVersion.bumpExtra(actionValue)
+         case 'release':
             newVersion.makeRelease()
-         case _ if arg.startswith('--distribution='):
-            requestedDist : str = arg.removeprefix('--distribution=')
-            if not requestedDist:
-               fail('Empty distribution specified for --distribution=!')
+         case 'distribution':
             if debian is None:
-               warn(f'Ignoring --distribution={requestedDist} because {DEBIAN_CHANGELOG_FILE} is not present.')
+               warn(f'Ignoring --distribution={actionValue} because {DEBIAN_CHANGELOG_FILE} is not present.')
             else:
-               sys.stderr.write(f'Replacing distribution {newDistribution} by {requestedDist}.\n')
-               newDistribution = requestedDist
-         case _:
-            sys.stderr.write(usageText(sys.argv[0]))
-            return 1
+               sys.stderr.write(f'Replacing distribution {newDistribution} by {actionValue}.\n')
+               newDistribution = actionValue
 
    sys.stdout.write(f'New version:                         {newVersion}\n')
 
@@ -1244,7 +1340,7 @@ def main() -> int:
       brewOutOfSync
    )
 
-   if (len(sys.argv) <= 1) or not (versionChanged or distributionChanged or hasOutOfSyncFile):
+   if (not actions) or not (versionChanged or distributionChanged or hasOutOfSyncFile):
       sys.stdout.write('No change -> exiting.\n')
       return 1
 
@@ -1316,17 +1412,17 @@ def main() -> int:
             clOut        : BinaryIO
             try:
                with changelogTmp.open('wb') as clOut:
-                  subprocess.run(['git', 'log', '-v', '.'], stdout=clOut, check=True)
+                  subprocess.run(['git', 'log', '-v', '.'], stdout = clOut, check = True)
                changelogTmp.replace(CHANGELOG_FILE)
             except (OSError, subprocess.CalledProcessError) as e:
                fail(f'Failed to update {CHANGELOG_FILE} from git log: {e}')
 
          newGitTag : Final[str] = f'{package}-{newVersion}'
          if promptYesNo(f'Commit and create signed Git tag {newGitTag}?'):
-            # subprocess.run(['git', 'clean', '-df'], check=True)
+            # subprocess.run(['git', 'clean', '-df'], check = True)
             try:
-               subprocess.run(['git', 'commit', '-a', '-m', f'New release {newGitTag}.'], check=True)
-               subprocess.run(['git', 'tag', '-s', newGitTag, '-m', f'New release {newGitTag}.'], check=True)
+               subprocess.run(['git', 'commit', '-a', '-m', f'New release {newGitTag}.'], check = True)
+               subprocess.run(['git', 'tag', '-s', newGitTag, '-m', f'New release {newGitTag}.'], check = True)
             except (OSError, subprocess.CalledProcessError) as e:
                fail(f'Git release tagging failed: {e}')
 

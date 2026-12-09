@@ -50,8 +50,10 @@
 .Op Fl r | Fl \-release
 .br
 .Op Fl \-distribution Ns = Ns Ar distribution
-.br
+.Nm version\-bump
 .Op Fl h | Fl \-help
+.Nm version\-bump
+.Op Fl v | Fl \-version
 .\" ###### Description ######################################################
 .Sh DESCRIPTION
 .Nm
@@ -119,6 +121,8 @@ allowing options to be combined in a single invocation:
 .Bl -tag -width indent
 .It Fl h | Fl \-help
 Prints command\-line usage information and exits.
+.It Fl v | Fl \-version
+Prints the program version and exits.
 .It Fl M | Fl \-major
 Increments the major version number, resets the minor and patch numbers to
 .Ql 0 ,
@@ -174,7 +178,12 @@ Replaces the target Debian/Ubuntu distribution codename in
 .Ql experimental ,
 or
 .Ql noble ) .
-Can be combined with version\-bump options or used standalone.
+Both
+.Fl \-distribution Ns = Ns Ar distribution
+and
+.Fl \-distribution Ar distribution
+are accepted, and the option can be combined with version\-bump options or
+used standalone.
 .El
 .\" ###### Files ############################################################
 .Sh FILES
