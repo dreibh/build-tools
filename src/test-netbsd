@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+#
+# NetBSD pkgsrc Packaging Test Script
+# Copyright (C) 2010-2026 by Thomas Dreibholz
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+
+set -euo pipefail
+
+MAKE="${MAKE:-make}"
+
+PACKAGE="$(${MAKE} show-var VARNAME=PKGBASE)"
+PACKAGE_VERSION="$(${MAKE} show-var VARNAME=PKGVERSION)"
+CATEGORY="$(${MAKE} show-var VARNAME=CATEGORIES | awk '{print $1}')"
+PKGFILE="$(${MAKE} show-var VARNAME=PKGFILE)"
+
+echo "######################################################################"
+echo "PACKAGE:          ${PACKAGE}"
+echo "PACKAGE_VERSION:  ${PACKAGE_VERSION}"
+echo "CATEGORY:         ${CATEGORY}"
+echo "PKGFILE:          ${PKGFILE}"
+echo "######################################################################"
+
+${MAKE} clean
+rm -f "${PKGFILE}"
+
+echo "1. ###### make deinstall ##############################################" && \
+${MAKE} deinstall && \
+echo "2. ###### make install ################################################" && \
+${MAKE} install && \
+echo "3. ###### make test ###################################################" && \
+${MAKE} test && \
+echo "4. ###### make package ################################################" && \
+${MAKE} package && \
+echo "5. ###### make deinstall ##############################################" && \
+${MAKE} deinstall && \
+echo "6. ###### pkg_add #####################################################" && \
+if [ ! -e "${PKGFILE}" ] ; then
+   echo >&2 "ERROR: Package ${PKGFILE} not found!"
+   exit 1
+fi && \
+pkg_add "${PKGFILE}" && \
+echo "7. ###### pkg_delete ##################################################" && \
+pkg_delete "${PACKAGE}" && \
+echo "8. ###### make reinstall ##############################################" && \
+${MAKE} reinstall && \
+echo "9. ###### make package ################################################" && \
+${MAKE} package && \
+echo "10. ##### tar tzvf package ############################################" && \
+tar tzvf "${PKGFILE}" && \
+echo "Running pkglint ..." && \
+pkglint && \
+echo "====== Successfully completed! ======"
