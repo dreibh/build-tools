@@ -10,7 +10,7 @@
 # ===========================================================================
 #
 # Build-Tools
-# Copyright (C) 2017-2026 by Thomas Dreibholz
+# Copyright (C) 2017-2027 by Thomas Dreibholz
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -37,7 +37,7 @@ PROJECT(td-build-tools
         HOMEPAGE_URL "https://www.nntb.no/~dreibh/build-tools")
 SET(PROJECT_SOURCE_URL     "https://github.com/dreibh/build-tools")
 SET(PROJECT_BUGTRACKER_URL "https://github.com/dreibh/build-tools/issues")
-SET(PROJECT_COPYRIGHT      "Copyright (C) 2017-2026 by Thomas Dreibholz")
+SET(PROJECT_COPYRIGHT      "Copyright (C) 2017-2027 by Thomas Dreibholz")
 
 SET(BUILD_VERSION ${BUILD_MAJOR}.${BUILD_MINOR}.${BUILD_PATCH})
 
