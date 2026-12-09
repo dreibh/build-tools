@@ -504,7 +504,7 @@ def parseTokens(
             elif tokens[i] in macroTokens:
                break
             else:
-               argVal: str = tokens[i]
+               argVal = tokens[i]
                if includeArgs:
                   words.append(f"{styleBold}{argVal}{styleReset}" if useStyles else argVal)
                i += 1
@@ -543,7 +543,7 @@ def parseTokens(
 
       elif token == "Op":
          i += 1
-         inner: str = parseTokens(tokens[i:], includeArgs = includeArgs, useStyles = useStyles)
+         inner = parseTokens(tokens[i:], includeArgs = includeArgs, useStyles = useStyles)
          if useStyles:
             words.append(f"{styleBold}[{styleReset}{inner}{styleBold}]{styleReset}")
          else:

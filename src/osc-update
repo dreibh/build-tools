@@ -123,8 +123,6 @@ for file in "${!filesToProcess[@]}" ; do
       echo "Copy ${file} -> ${OSC_HOME}/${PACKAGE}/${file} ..."
       if [ -e "${file}" ] ; then
          cp "${file}" "${OSC_HOME}/${PACKAGE}/"
-      elif [ -e "rpm/${file}" ] ; then
-         cp "rpm/${file}" "${OSC_HOME}/${PACKAGE}/"
       elif [ -e "packaging/${file}" ] ; then
          cp "packaging/${file}" "${OSC_HOME}/${PACKAGE}/"
       else

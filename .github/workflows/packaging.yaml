@@ -30,7 +30,7 @@ jobs:
     name: Ubuntu Packaging
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
     - name: Packaging
       shell: bash
       run: |
@@ -47,7 +47,7 @@ jobs:
       image: debian:unstable
       options: --privileged
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Packaging
         shell: bash
         run: |
@@ -63,10 +63,10 @@ jobs:
     container:
       # The GitHub runner issue with Mock seems to be fixed now:
       # => https://github.com/rpm-software-management/mock/issues/1487
-      image: fedora:43
+      image: fedora:45
       options: --privileged --cap-add=SYS_ADMIN
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Packaging
         shell: bash
         run: |

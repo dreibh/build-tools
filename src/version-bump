@@ -29,761 +29,1019 @@
 # Contact: thomas.dreibholz@gmail.com
 
 import locale
-import glob
-import os
 import re
+import signal
 import subprocess
 import sys
 import time
 import urllib.error
 import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+from types import FrameType
 
-if sys.version_info < (3, 9):
-   sys.stderr.write('ERROR: ' + sys.argv[0] + ' requires Python 3.9 or later!\n')
+if sys.version_info < (3, 12):
+   sys.stderr.write(f'ERROR: {sys.argv[0]} requires Python 3.12 or later!\n')
    sys.exit(1)
 
-from typing import Final, TextIO
+from typing import BinaryIO, Final, Never, Self, TextIO
 
 
+# ====== Configuration constants ============================================
 # Set current Debian standards version here
 # (See https://www.debian.org/doc/debian-policy/ for latest version!)
-DEBIAN_STANDARDS_VERSION="4.7.4"
+DEBIAN_STANDARDS_VERSION : Final[str]              = '4.7.4'
+DEFAULT_EXTRA_VERSION    : Final[str]              = '~alpha1.0'
+
+PACKAGING_CONF_FILE      : Final[Path]             = Path('packaging.conf')
+CMAKE_FILE               : Final[Path]             = Path('CMakeLists.txt')
+AUTOCONF_FILES           : Final[tuple[Path, ...]] = (Path('configure.ac'), Path('configure.in'))
+VERSION_FILE             : Final[Path]             = Path('version')
+DEBIAN_CHANGELOG_FILE    : Final[Path]             = Path('debian/changelog')
+DEBIAN_CONTROL_FILE      : Final[Path]             = Path('debian/control')
+RPM_SPEC_GLOB            : Final[str]              = 'packaging/*.spec'
+FREEBSD_MAKEFILE         : Final[Path]             = Path('packaging/freebsd/Makefile')
+CHANGELOG_FILE           : Final[Path]             = Path('ChangeLog')
+
+ITP_TRACKER_BASE_URL     : Final[str]              = 'https://tracker.debian.org/pkg'
+ITP_TRACKER_TIMEOUT      : Final[float]            = 10.0
+
+COLOR_PROMPT             : Final[str]              = '\x1b[34m'
+COLOR_RESET              : Final[str]              = '\x1b[0m'
 
 
-# ###### Show difference between two files ##################################
-def showDiff(a : str, b : str) -> None:
+# ====== Compiled regular expressions =======================================
+RE_PACKAGE_MAINTAINER : Final[re.Pattern[str]] = re.compile(r'^[ \t]*MAINTAINER="([^"]*)"')
+RE_PACKAGE_MAKEDIST   : Final[re.Pattern[str]] = re.compile(r'^[ \t]*MAKE_DIST="([^"]*)"')
+
+RE_DEBIAN_VERSION : Final[re.Pattern[str]] = re.compile(
+   r'^([a-zA-Z0-9.+\-]+)[ \t]*'
+   r'\((\d+:)?(\d+)\.(\d+)\.(\d+)([^-\s)]*)-([0-9][a-zA-Z0-9.+~]*)\)[ \t]*'
+   r'([a-zA-Z0-9.+\-]+(?:[ \t]+[a-zA-Z0-9.+\-]+)*)[ \t]*;'
+)
+RE_DEBIAN_ITP1              : Final[re.Pattern[str]] = re.compile(r'^ * .*ITP.*Closes: #([0-9]+).*$')
+RE_DEBIAN_ITP2              : Final[re.Pattern[str]] = re.compile(r'^ * .*Closes: #([0-9]+).*ITP.*$')
+RE_DEBIAN_STANDARDS_VERSION : Final[re.Pattern[str]] = re.compile(r'^(Standards-Version:[ \t]*)([0-9.]+)[ \t]*$')
+RE_DEBIAN_EMPTY_LINE        : Final[re.Pattern[str]] = re.compile(r'^\s*$')
+RE_DEBIAN_END_OF_ENTRY      : Final[re.Pattern[str]] = re.compile(r'^ -- .* +\d{4}')
+RE_DEBIAN_REV_SEPARATOR     : Final[re.Pattern[str]] = re.compile(r'[a-zA-Z\-+~]+')
+RE_DEBIAN_PACKAGE_GONE      : Final[re.Pattern[str]] = re.compile(r'package is gone')
+
+RE_RPM_NAME      : Final[re.Pattern[str]] = re.compile(r'^(Name:[ \t]*)(\S+)[ \t]*$')
+RE_RPM_VERSION   : Final[re.Pattern[str]] = re.compile(
+   r'^(Version:[ \t]*)(\d+)\.(\d+)\.(\d+)([~+a-zA-Z.][a-zA-Z0-9.+~^]*)?[ \t]*$'
+)
+RE_RPM_RELEASE   : Final[re.Pattern[str]] = re.compile(r'^(Release:[ \t]*)(\d+)(.*)$')
+RE_RPM_CHANGELOG : Final[re.Pattern[str]] = re.compile(r'^%changelog[ \t]*$')
+
+RE_FREEBSD_VERSION : Final[re.Pattern[str]] = re.compile(
+   r'^([ \t]*DISTVERSION=[ \t]*)(\d+)\.(\d+)\.(\d+)([~+a-zA-Z.][a-zA-Z0-9.+~-]*)?[ \t]*$'
+)
+
+RE_CMAKE_PROJECT : Final[re.Pattern[str]] = re.compile(
+   r'^[ \t]*project[ \t]*\([ \t]*([a-zA-Z0-9_.+\-]+)',
+   re.IGNORECASE
+)
+RE_CMAKE_MAJOR : Final[re.Pattern[str]] = re.compile(
+   r'^([ \t]*set[ \t]*\([ \t]*BUILD_MAJOR[ \t]*")(\d+)("[ \t]*\).*)$',
+   re.IGNORECASE
+)
+RE_CMAKE_MINOR : Final[re.Pattern[str]] = re.compile(
+   r'^([ \t]*set[ \t]*\([ \t]*BUILD_MINOR[ \t]*")(\d+)("[ \t]*\).*)$',
+   re.IGNORECASE
+)
+RE_CMAKE_PATCH : Final[re.Pattern[str]] = re.compile(
+   r'^([ \t]*set[ \t]*\([ \t]*BUILD_PATCH[ \t]*")(\d+)([~+][a-zA-Z0-9.+~]*)?("[ \t]*\).*)$',
+   re.IGNORECASE
+)
+
+RE_AUTOCONF_VERSION : Final[re.Pattern[str]] = re.compile(
+   r'^([ \t]*AC_INIT\([ \t]*\[)([^\]]+)(\][ \t]*,[ \t]*\[)'
+   r'(\d+)\.(\d+)\.(\d+)([~+][a-zA-Z0-9.+~]*)?'
+   r'(\][ \t]*(?:,[ \t]*.*)?\)[ \t]*)$'
+)
+
+RE_VERSION_FILE : Final[re.Pattern[str]] = re.compile(
+   r'^(\S+)[ \t]+(\d+)\.(\d+)\.(\d+)([~+][a-zA-Z0-9.+~]*)?[ \t]*$'
+)
+
+RE_TRAILING_DIGIT  : Final[re.Pattern[str]] = re.compile(r'\d$')
+RE_EXTRA_INCREMENT : Final[re.Pattern[str]] = re.compile(r'^(.*[^\d])(\d+)$')
+
+
+# ###### Print error message and exit #######################################
+def fail(message : str) -> Never:
+   sys.stderr.write(f'ERROR: {message}\n')
+   sys.exit(1)
+
+
+# ###### Print warning message ##############################################
+def warn(message : str) -> None:
+   sys.stderr.write(f'WARNING: {message}\n')
+
+
+# ###### Return CLI usage string ############################################
+def usageText(programName : str) -> str:
+   return (
+      f'Usage: {programName} '
+      '[-M|--major | -m|--minor | -p|--patch | -e|--extra|--extra=label | -r|--release] '
+      '[--distribution=Ubuntu/Debian distribution] [-h|--help]\n'
+   )
+
+
+# ###### Handle termination signal ##########################################
+def handleTermination(signum : int, _frame : FrameType | None) -> Never:
+   sys.exit(128 + signum)
+
+
+# ====== Version model ======================================================
+@dataclass(slots=True)
+class Version:
+   major : int
+   minor : int
+   patch : int
+   extra : str = ''
+
+   # ###### Format version as string ########################################
+   def __str__(self) -> str:
+      return f'{self.major}.{self.minor}.{self.patch}{self.extra}'
+
+   # ###### Duplicate version instance ######################################
+   def copy(self) -> Self:
+      return type(self)(self.major, self.minor, self.patch, self.extra)
+
+   # ###### Increment major version #########################################
+   def bumpMajor(self) -> None:
+      self.major += 1
+      self.minor  = 0
+      self.patch  = 0
+      self.extra  = ''
+
+   # ###### Increment minor version #########################################
+   def bumpMinor(self) -> None:
+      self.minor += 1
+      self.patch  = 0
+      self.extra  = ''
+
+   # ###### Increment patch version #########################################
+   def bumpPatch(self) -> None:
+      if self.extra == '':
+         self.patch += 1
+      self.extra = ''
+
+   # ###### Set or increment extra version label ############################
+   def bumpExtra(self, label : str) -> None:
+      if (self.extra == '') or (label != ''):
+         if label == '':
+            self.extra = DEFAULT_EXTRA_VERSION
+         else:
+            self.extra = label if label[0] in ('~', '+') else f'~{label}'
+            if RE_TRAILING_DIGIT.search(self.extra) is None:
+               self.extra += '0'
+      else:
+         m : re.Match[str] | None = RE_EXTRA_INCREMENT.match(self.extra)
+         if (m is not None) and (self.extra[0] in ('~', '+')):
+            incremented : int = int(m.group(2)) + 1
+            self.extra        = f'{m.group(1)}{incremented}'
+         else:
+            fail(f'Unable to increment extra version {self.extra}!')
+
+   # ###### Strip extra version suffix for release ##########################
+   def makeRelease(self) -> None:
+      self.extra = ''
+
+
+# ====== Target metadata structures =========================================
+@dataclass(frozen=True, slots=True)
+class PackagingConfig:
+   maintainer : str
+   makeDist   : str | None
+
+
+@dataclass(frozen=True, slots=True)
+class CMakeTarget:
+   path    : Path
+   lines   : list[str]
+   package : str | None
+   version : Version
+
+
+@dataclass(frozen=True, slots=True)
+class AutoconfTarget:
+   path    : Path
+   lines   : list[str]
+   package : str
+   version : Version
+
+
+@dataclass(frozen=True, slots=True)
+class VersionFileTarget:
+   path    : Path
+   package : str
+   version : Version
+
+
+@dataclass(frozen=True, slots=True)
+class DebianTarget:
+   changelogPath     : Path
+   controlPath       : Path
+   changelogLines    : list[str]
+   controlLines      : list[str]
+   package           : str
+   epoch             : str
+   version           : Version
+   packagingRevision : str
+   distribution      : str
+   standardsVersion  : str
+   itp               : int | None
+
+
+@dataclass(frozen=True, slots=True)
+class RPMTarget:
+   path    : Path
+   lines   : list[str]
+   package : str
+   version : Version
+   release : str
+
+
+@dataclass(frozen=True, slots=True)
+class FreeBSDTarget:
+   path    : Path
+   lines   : list[str]
+   version : Version
+
+
+# ====== Staged file transaction and cleanup manager ========================
+class StagingManager:
+   _tempFiles     : list[Path]
+   _stagedUpdates : list[tuple[Path, Path]]
+
+   # ###### Initialize staging registry #####################################
+   def __init__(self) -> None:
+      self._tempFiles     = []
+      self._stagedUpdates = []
+
+   # ###### Register temporary file for cleanup #############################
+   def registerTemp(self, tempPath : Path) -> Path:
+      if tempPath not in self._tempFiles:
+         self._tempFiles.append(tempPath)
+      return tempPath
+
+   # ###### Open staged .new file for writing ###############################
+   def openStaged(self, originalPath : Path) -> TextIO:
+      newPath : Path              = self.registerTemp(Path(f'{originalPath}.new'))
+      pair    : tuple[Path, Path] = (originalPath, newPath)
+      if pair not in self._stagedUpdates:
+         self._stagedUpdates.append(pair)
+      return newPath.open('w', encoding='utf-8')
+
+   # ###### Show differences for all staged files ###########################
+   def showDiffs(self) -> None:
+      originalPath : Path
+      newPath      : Path
+      for originalPath, newPath in self._stagedUpdates:
+         result : subprocess.CompletedProcess[bytes]
+         try:
+            result = subprocess.run(
+               ['diff', '--color=always', str(originalPath), str(newPath)],
+               check=False
+            )
+         except OSError as e:
+            fail(f'Diff run failed: {e}')
+         if result.returncode > 1:
+            fail(f'Diff failed for {originalPath} vs {newPath} (exit code {result.returncode})!')
+
+   # ###### Atomically apply all staged updates #############################
+   def applyAll(self) -> None:
+      originalPath : Path
+      newPath      : Path
+      for originalPath, newPath in self._stagedUpdates:
+         sys.stdout.write(f'Updating {originalPath} ...\n')
+         newPath.replace(originalPath)
+
+   # ###### Remove any leftover temporary .new files ########################
+   def cleanup(self) -> None:
+      tempPath : Path
+      for tempPath in self._tempFiles:
+         try:
+            tempPath.unlink(missing_ok=True)
+         except OSError as e:
+            warn(f'Unable to remove temporary file {tempPath}: {e}')
+
+
+# ###### Read UTF-8 lines from file #########################################
+def readLines(path : Path) -> list[str]:
+   f : TextIO
    try:
-      subprocess.run( [ 'diff', '--color=always', a, b ] )
-   except Exception as e:
-      sys.stderr.write('ERROR: Diff run failed: ' + str(e) + '\n')
-      sys.exit(1)
+      with path.open('r', encoding='utf-8') as f:
+         lines : list[str] = f.readlines()
+         return lines
+   except OSError as e:
+      fail(f'Unable to read {path}: {e}')
 
 
-# ###### Apply update #######################################################
-def applyUpdate(new : str, old : str) -> None:
-   sys.stdout.write('Updating ' + old + ' ...\n')
-   os.rename(new, old)
+# ###### Read packaging.conf configuration ##################################
+def readPackagingConf(path : Path = PACKAGING_CONF_FILE) -> PackagingConfig:
+   lines      : list[str]            = readLines(path)
+   maintainer : str | None           = None
+   makeDist   : str | None           = None
+   m          : re.Match[str] | None = None
+   line       : str
 
+   for line in lines:
+      if (m := RE_PACKAGE_MAINTAINER.match(line)) is not None:
+         maintainer = m.group(1)
+      elif (m := RE_PACKAGE_MAKEDIST.match(line)) is not None:
+         makeDist   = m.group(1)
+
+   if not maintainer:
+      fail(f'Unable to find MAINTAINER in {path}!')
+   if makeDist is None:
+      warn(f'Unable to find MAKE_DIST in {path}!')
+
+   return PackagingConfig(
+      maintainer = maintainer,
+      makeDist   = makeDist
+   )
+
+
+# ###### Read Debian packaging configuration ################################
+def readDebian() -> DebianTarget | None:
+   hasChangelog : Final[bool] = DEBIAN_CHANGELOG_FILE.is_file()
+   hasControl   : Final[bool] = DEBIAN_CONTROL_FILE.is_file()
+
+   if not hasChangelog:
+      if hasControl:
+         fail(f'Found {DEBIAN_CONTROL_FILE} without {DEBIAN_CHANGELOG_FILE}!')
+      return None
+
+   changelogLines : list[str] = readLines(DEBIAN_CHANGELOG_FILE)
+   if not changelogLines:
+      fail(f'{DEBIAN_CHANGELOG_FILE} is empty!')
+
+   m : re.Match[str] | None = RE_DEBIAN_VERSION.match(changelogLines[0])
+   if m is None:
+      fail(f'Cannot find required package versioning details in {DEBIAN_CHANGELOG_FILE}!')
+
+   package           : str     = m.group(1)
+   epoch             : str     = m.group(2) or ''
+   version           : Version = Version(int(m.group(3)), int(m.group(4)), int(m.group(5)), m.group(6) or '')
+   packagingRevision : str     = m.group(7)
+   distribution      : str     = m.group(8)
+
+   itp   : int | None           = None
+   mItp  : re.Match[str] | None = None
+   line  : str
+   for line in changelogLines[1:]:
+      if (mItp := (RE_DEBIAN_ITP1.match(line) or RE_DEBIAN_ITP2.match(line))) is not None:
+         itp = int(mItp.group(1))
+         break
+
+   controlLines     : list[str]            = readLines(DEBIAN_CONTROL_FILE)
+   standardsVersion : str | None           = None
+   mStd             : re.Match[str] | None = None
+   for line in controlLines:
+      if (mStd := RE_DEBIAN_STANDARDS_VERSION.match(line)) is not None:
+         standardsVersion = mStd.group(2)
+
+   if not standardsVersion:
+      fail(f'Cannot find Standards-Version in {DEBIAN_CONTROL_FILE}!')
+
+   return DebianTarget(
+      changelogPath     = DEBIAN_CHANGELOG_FILE,
+      controlPath       = DEBIAN_CONTROL_FILE,
+      changelogLines    = changelogLines,
+      controlLines      = controlLines,
+      package           = package,
+      epoch             = epoch,
+      version           = version,
+      packagingRevision = packagingRevision,
+      distribution      = distribution,
+      standardsVersion  = standardsVersion,
+      itp               = itp
+   )
+
+
+# ###### Read RPM spec configuration ########################################
+def readRpm() -> RPMTarget | None:
+   specFiles : list[Path] = [p for p in sorted(Path().glob(RPM_SPEC_GLOB)) if p.is_file()]
+   if not specFiles:
+      return None
+   if len(specFiles) > 1:
+      found : str = ', '.join(str(p) for p in specFiles)
+      fail(f'Multiple RPM spec files found: {found}!')
+
+   specPath : Path                 = specFiles[0]
+   lines    : list[str]            = readLines(specPath)
+   package  : str | None           = None
+   version  : Version | None       = None
+   release  : str | None           = None
+   m        : re.Match[str] | None = None
+   line     : str
+
+   for line in lines:
+      if RE_RPM_CHANGELOG.match(line) is not None:
+         break
+      if (m := RE_RPM_VERSION.match(line)) is not None:
+         version = Version(int(m.group(2)), int(m.group(3)), int(m.group(4)), m.group(5) or '')
+      elif (m := RE_RPM_RELEASE.match(line)) is not None:
+         release = m.group(2)
+      elif (m := RE_RPM_NAME.match(line)) is not None:
+         package = m.group(2)
+
+   if (package is None) or (version is None) or (release is None):
+      requiredFields : tuple[tuple[str, object], ...] = (
+         ('Name',    package),
+         ('Version', version),
+         ('Release', release),
+      )
+      missing : list[str] = [name for name, val in requiredFields if val is None]
+      fail(f'Unable to detect required RPM fields ({", ".join(missing)}) in {specPath}!')
+
+   return RPMTarget(
+      path    = specPath,
+      lines   = lines,
+      package = package,
+      version = version,
+      release = release
+   )
+
+
+# ###### Read FreeBSD ports Makefile configuration ##########################
+def readFreebsd(path : Path = FREEBSD_MAKEFILE) -> FreeBSDTarget | None:
+   if not path.is_file():
+      return None
+
+   lines   : list[str]            = readLines(path)
+   version : Version | None       = None
+   m       : re.Match[str] | None = None
+   line    : str
+
+   for line in lines:
+      if (m := RE_FREEBSD_VERSION.match(line)) is not None:
+         version = Version(int(m.group(2)), int(m.group(3)), int(m.group(4)), m.group(5) or '')
+
+   if version is None:
+      fail(f'Unable to detect DISTVERSION in {path}!')
+
+   return FreeBSDTarget(
+      path    = path,
+      lines   = lines,
+      version = version
+   )
+
+
+# ###### Read CMakeLists.txt configuration ##################################
+def readCmake(path : Path = CMAKE_FILE) -> CMakeTarget | None:
+   if not path.is_file():
+      return None
+
+   lines   : list[str]            = readLines(path)
+   package : str | None           = None
+   major   : int | None           = None
+   minor   : int | None           = None
+   patch   : int | None           = None
+   extra   : str | None           = None
+   m       : re.Match[str] | None = None
+   line    : str
+
+   for line in lines:
+      if (m := RE_CMAKE_MAJOR.match(line)) is not None:
+         major   = int(m.group(2))
+      elif (m := RE_CMAKE_MINOR.match(line)) is not None:
+         minor   = int(m.group(2))
+      elif (m := RE_CMAKE_PATCH.match(line)) is not None:
+         patch   = int(m.group(2))
+         extra   = m.group(3) or ''
+      elif (package is None) and ((m := RE_CMAKE_PROJECT.match(line)) is not None):
+         package = m.group(1)
+
+   if (major is None) or (minor is None) or (patch is None) or (extra is None):
+      requiredFields : tuple[tuple[str, object], ...] = (
+         ('BUILD_MAJOR', major),
+         ('BUILD_MINOR', minor),
+         ('BUILD_PATCH', patch if extra is not None else None),
+      )
+      missing : list[str] = [name for name, val in requiredFields if val is None]
+      fail(f'Unable to detect required CMake version fields ({", ".join(missing)}) in {path}!')
+
+   return CMakeTarget(
+      path    = path,
+      lines   = lines,
+      package = package,
+      version = Version(major, minor, patch, extra)
+   )
+
+
+# ###### Read configure.ac / configure.in configuration #####################
+def readAutoconf() -> list[AutoconfTarget]:
+   targets : list[AutoconfTarget] = []
+   path    : Path
+
+   for path in AUTOCONF_FILES:
+      if not path.is_file():
+         continue
+      lines   : list[str]            = readLines(path)
+      package : str | None           = None
+      version : Version | None       = None
+      m       : re.Match[str] | None = None
+      line    : str
+      for line in lines:
+         if (m := RE_AUTOCONF_VERSION.match(line)) is not None:
+            package = m.group(2)
+            version = Version(int(m.group(4)), int(m.group(5)), int(m.group(6)), m.group(7) or '')
+            break
+      if (package is None) or (version is None):
+         fail(f'Unable to detect AC_INIT package and version in {path}!')
+      targets.append(
+         AutoconfTarget(
+            path    = path,
+            lines   = lines,
+            package = package,
+            version = version
+         )
+      )
+
+   return targets
+
+
+# ###### Read plain version file configuration ##############################
+def readVersionFile(path : Path = VERSION_FILE) -> VersionFileTarget | None:
+   if not path.is_file():
+      return None
+
+   lines : list[str] = readLines(path)
+   if not lines:
+      fail(f'{path} is empty!')
+
+   m : re.Match[str] | None = RE_VERSION_FILE.match(lines[0])
+   if m is None:
+      fail(f'Unable to detect package and version in {path}!')
+
+   package : str     = m.group(1)
+   version : Version = Version(int(m.group(2)), int(m.group(3)), int(m.group(4)), m.group(5) or '')
+   return VersionFileTarget(
+      path    = path,
+      package = package,
+      version = version
+   )
+
+
+# ###### Check whether Debian ITP has been fulfilled ########################
+def resolveDebianItp(package : str, itp : int) -> int | None:
+   sys.stdout.write(f'Searching package in Debian (ITP #{itp}) ... ')
+   sys.stdout.flush()
+   url : Final[str] = f'{ITP_TRACKER_BASE_URL}/{package}'
+   try:
+      with urllib.request.urlopen(url, timeout=ITP_TRACKER_TIMEOUT) as response:
+         rawData  : bytes = response.read()
+         contents : str   = rawData.decode('utf-8', errors='replace')
+      if RE_DEBIAN_PACKAGE_GONE.search(contents) is not None:
+         sys.stdout.write('GONE!\n')
+         return itp
+      sys.stdout.write('YES -> nothing to do\n')
+      return None
+   except urllib.error.HTTPError as e:
+      if e.code == 404:
+         sys.stdout.write('NO -> ITP\n')
+         return itp
+      sys.stdout.write(f'HTTP {e.code} -> keeping ITP\n')
+      warn(f'Unable to verify ITP #{itp} on tracker.debian.org (HTTP {e.code}); keeping ITP entry.')
+      return itp
+   except (urllib.error.URLError, TimeoutError, OSError) as e:
+      sys.stdout.write('OFFLINE/ERROR -> keeping ITP\n')
+      warn(f'Unable to reach tracker.debian.org ({e}); keeping ITP #{itp}.')
+      return itp
+
+
+# ###### Stage updated CMakeLists.txt #######################################
+def stageCmake(staging : StagingManager, target : CMakeTarget, newVersion : Version) -> None:
+   updatedMajor : bool                 = False
+   updatedMinor : bool                 = False
+   updatedPatch : bool                 = False
+   m            : re.Match[str] | None = None
+   out          : TextIO
+   line         : str
+
+   with staging.openStaged(target.path) as out:
+      for line in target.lines:
+         if (m := RE_CMAKE_MAJOR.match(line)) is not None:
+            out.write(f'{m.group(1)}{newVersion.major}{m.group(3)}\n')
+            updatedMajor = True
+         elif (m := RE_CMAKE_MINOR.match(line)) is not None:
+            out.write(f'{m.group(1)}{newVersion.minor}{m.group(3)}\n')
+            updatedMinor = True
+         elif (m := RE_CMAKE_PATCH.match(line)) is not None:
+            out.write(f'{m.group(1)}{newVersion.patch}{newVersion.extra}{m.group(4)}\n')
+            updatedPatch = True
+         else:
+            out.write(line)
+
+   if not (updatedMajor and updatedMinor and updatedPatch):
+      fail(f'{target.path} update failed! Check entries!')
+
+
+# ###### Stage updated configure.ac / configure.in ##########################
+def stageAutoconf(staging : StagingManager, target : AutoconfTarget, newVersion : Version) -> None:
+   updated : bool                 = False
+   m       : re.Match[str] | None = None
+   out     : TextIO
+   line    : str
+
+   with staging.openStaged(target.path) as out:
+      for line in target.lines:
+         if (m := RE_AUTOCONF_VERSION.match(line)) is not None:
+            out.write(f'{m.group(1)}{m.group(2)}{m.group(3)}{newVersion}{m.group(8)}\n')
+            updated = True
+         else:
+            out.write(line)
+
+   if not updated:
+      fail(f'{target.path} update failed! Check entries!')
+
+
+# ###### Stage updated plain version file ###################################
+def stageVersionFile(staging : StagingManager, target : VersionFileTarget, newVersion : Version) -> None:
+   out : TextIO
+   with staging.openStaged(target.path) as out:
+      out.write(f'{target.package} {newVersion}\n')
+
+
+# ###### Check whether changelog line closes a Debian ITP ###################
+def isItpLine(line : str) -> bool:
+   return (RE_DEBIAN_ITP1.match(line) is not None) or (RE_DEBIAN_ITP2.match(line) is not None)
+
+
+# ###### Stage updated debian/changelog and debian/control ##################
+def stageDebian(
+   staging        : StagingManager,
+   target         : DebianTarget,
+   newVersion     : Version,
+   newDist        : str,
+   maintainer     : str,
+   activeItp      : int | None,
+   versionChanged : bool
+) -> None:
+   mRev              : re.Match[str] | None = RE_DEBIAN_REV_SEPARATOR.search(target.packagingRevision)
+   newPackagingRev   : Final[str]           = f'1{mRev.group(0)}1' if mRev is not None else '1'
+   headerLine        : Final[str]           = (
+      f'{target.package} ({target.epoch}{newVersion}-{newPackagingRev}) '
+      f'{newDist}; urgency=medium\n'
+   )
+   now               : Final[str]  = time.strftime('%a, %d %b %Y %H:%M:%S %z', time.localtime())
+   standardsOutdated : Final[bool] = (target.standardsVersion != DEBIAN_STANDARDS_VERSION)
+   standardsBullet   : Final[str]  = (
+      f'  * debian/control: Updated standards version to {DEBIAN_STANDARDS_VERSION}.\n'
+   )
+   # Create a new top changelog entry only when moving away from a finalized release entry
+   createNewEntry    : Final[bool] = versionChanged and (target.version.extra == '')
+   out               : TextIO
+   line              : str
+
+   with staging.openStaged(target.changelogPath) as out:
+      if createNewEntry:
+         out.write(headerLine)
+         out.write('\n')
+         out.write('  * New upstream release.\n')
+         if activeItp is not None:
+            out.write(f'  * Closes: #{activeItp} (ITP).\n')
+         if standardsOutdated:
+            out.write(standardsBullet)
+         out.write('\n')
+         out.write(f' -- {maintainer}  {now}\n\n')
+
+         for line in target.changelogLines:
+            if (activeItp is not None) and isItpLine(line):
+               continue
+            out.write(line)
+      else:
+         endIndex : int | None = next(
+            (
+               idx for idx in range(1, len(target.changelogLines))
+               if RE_DEBIAN_END_OF_ENTRY.match(target.changelogLines[idx]) is not None
+            ),
+            None
+         )
+         if endIndex is None:
+            fail(f'Malformed first entry in {target.changelogPath}: missing trailer line!')
+
+         bodyLines : list[str] = [
+            entryLine for entryLine in target.changelogLines[1:endIndex]
+            if not ((activeItp is not None) and isItpLine(entryLine))
+         ]
+
+         while bodyLines and (RE_DEBIAN_EMPTY_LINE.match(bodyLines[0]) is not None):
+            bodyLines.pop(0)
+         while bodyLines and (RE_DEBIAN_EMPTY_LINE.match(bodyLines[-1]) is not None):
+            bodyLines.pop()
+
+         if activeItp is not None:
+            bodyLines.append(f'  * Closes: #{activeItp} (ITP).\n')
+         if standardsOutdated and (standardsBullet not in bodyLines):
+            bodyLines.append(standardsBullet)
+
+         out.write(headerLine)
+         out.write('\n')
+         for line in bodyLines:
+            out.write(line)
+         out.write('\n')
+         out.write(f' -- {maintainer}  {now}\n')
+
+         for line in target.changelogLines[endIndex + 1:]:
+            if (activeItp is not None) and isItpLine(line):
+               continue
+            out.write(line)
+
+   if standardsOutdated:
+      updatedControl : bool = False
+      outCtrl        : TextIO
+      with staging.openStaged(target.controlPath) as outCtrl:
+         for line in target.controlLines:
+            if RE_DEBIAN_STANDARDS_VERSION.match(line) is not None:
+               outCtrl.write(f'Standards-Version: {DEBIAN_STANDARDS_VERSION}\n')
+               updatedControl = True
+            else:
+               outCtrl.write(line)
+      if not updatedControl:
+         fail(f'{target.controlPath} update failed! Check Standards-Version entry!')
+
+
+# ###### Stage updated RPM spec file ########################################
+def stageRpm(
+   staging    : StagingManager,
+   target     : RPMTarget,
+   newVersion : Version,
+   maintainer : str
+) -> None:
+   updatedVersion   : bool                 = False
+   updatedRelease   : bool                 = False
+   pastChangelog    : bool                 = False
+   m                : re.Match[str] | None = None
+   hasExistingEntry : Final[bool]          = any(
+      specLine.startswith('* ') and specLine.rstrip().endswith(f'- {newVersion}-1')
+      for specLine in target.lines
+   )
+   out              : TextIO
+   line             : str
+
+   with staging.openStaged(target.path) as out:
+      for line in target.lines:
+         if not pastChangelog:
+            if (m := RE_RPM_VERSION.match(line)) is not None:
+               out.write(f'{m.group(1)}{newVersion}\n')
+               updatedVersion = True
+               continue
+            if (m := RE_RPM_RELEASE.match(line)) is not None:
+               out.write(f'{m.group(1)}1{m.group(3)}\n')
+               updatedRelease = True
+               continue
+            if RE_RPM_CHANGELOG.match(line) is not None:
+               pastChangelog = True
+               out.write(line)
+               if (newVersion.extra == '') and (not hasExistingEntry):
+                  now : str = time.strftime('%a %b %d %Y', time.localtime())
+                  out.write(f'* {now} {maintainer} - {newVersion}-1\n')
+                  out.write('- New upstream release.\n')
+               continue
+         out.write(line)
+
+   if not (updatedVersion and updatedRelease):
+      fail(f'{target.path} update failed! Check Version/Release entries!')
+
+
+# ###### Stage updated FreeBSD ports Makefile ###############################
+def stageFreebsd(staging : StagingManager, target : FreeBSDTarget, newVersion : Version) -> None:
+   updated : bool                 = False
+   m       : re.Match[str] | None = None
+   out     : TextIO
+   line    : str
+
+   with staging.openStaged(target.path) as out:
+      for line in target.lines:
+         if (m := RE_FREEBSD_VERSION.match(line)) is not None:
+            out.write(f'{m.group(1)}{newVersion}\n')
+            updated = True
+         else:
+            out.write(line)
+
+   if not updated:
+      fail(f'{target.path} update failed! Check DISTVERSION entry!')
+
+
+# ###### Prompt user for yes/no confirmation ################################
+def promptYesNo(question : str) -> bool:
+   answer : str
+   try:
+      answer = input(f'{COLOR_PROMPT}{question} [yes/no]?{COLOR_RESET} ').strip().lower()
+   except (EOFError, KeyboardInterrupt):
+      sys.stdout.write('\nAborted.\n')
+      return False
+   return answer in ('y', 'yes')
 
 
 # ###### Main program #######################################################
+def main() -> int:
+   locale.setlocale(locale.LC_TIME, 'C')
 
-# ====== Enforce standard (English) locale ==================================
-locale.setlocale(locale.LC_TIME, "C")
+   if any(cliArg in ('-h', '--help') for cliArg in sys.argv[1:]):
+      sys.stdout.write(usageText(sys.argv[0]))
+      return 0
 
-# ====== Read packaging configuration =======================================
-packageMaintainer     : str | None           = None
-packageMakeDist       : str | None           = None
-packagingConfFileName : Final[str]           = 'packaging.conf'
-match                 : re.Match[str] | None = None
-re_package_maintainer = re.compile(r'^(MAINTAINER=\")(.*)(\".*$)')
-re_package_makedist   = re.compile(r'^(MAKE_DIST=\")(.*)(\".*$)')
-try:
-   packagingConfFile = open(packagingConfFileName, 'r', encoding='utf-8')
-   packagingConfFileContents = packagingConfFile.readlines()
-   for line in packagingConfFileContents:
-      match = re_package_maintainer.match(line)
-      if match is not None:
-         packageMaintainer = match.group(2)
-      else:
-         match = re_package_makedist.match(line)
-         if match is not None:
-            packageMakeDist = match.group(2)
-   packagingConfFile.close()
-except Exception as e:
-   sys.stderr.write('ERROR: Unable to read ' + packagingConfFileName + ': ' + str(e) + '\n')
-   sys.exit(1)
-if packageMaintainer is None:
-   sys.stderr.write('ERROR: Unable to find MAINTAINER in ' + packagingConfFileName + '!\n')
-   sys.exit(1)
-elif packageMakeDist is None:
-   sys.stderr.write('ERROR: Unable to find MAKE_DIST in ' + packagingConfFileName + '!\n')
-   sys.exit(1)
+   config          : Final[PackagingConfig]          = readPackagingConf()
+   debian          : Final[DebianTarget | None]      = readDebian()
+   rpm             : Final[RPMTarget | None]         = readRpm()
+   freebsd         : Final[FreeBSDTarget | None]     = readFreebsd()
+   cmake           : Final[CMakeTarget | None]       = readCmake()
+   autoconfTargets : Final[list[AutoconfTarget]]     = readAutoconf()
+   versionFile     : Final[VersionFileTarget | None] = readVersionFile()
 
+   # ------ Determine primary build version and package ---------------------
+   buildVersion : Version
+   package      : str | None = None
 
-# ====== Read Debian configuration ==========================================
-debianChangeLogFileName : Final[str] = 'debian/changelog'
-debianControlFileName   : Final[str] = 'debian/control'
-debianPackage           : str | None = None
-debianVersionString     : str | None = None
-debianStandardsVersion  : str | None = None
-debianDistribution      : str | None = None
-debianITP               : int | None = None
-debianPackageStatus     : str | None = None
-
-if os.path.isfile(debianChangeLogFileName):
-   re_debian_version = re.compile(r'^([a-zA-Z0-9-+]+)[ \t]*\((\d+:|)(\d+)\.(\d+)\.(\d+)(.*|)-(\d|\d[a-zA-Z-+~]+\d|)\)[ \t]*([a-zA-Z-+]+)[ \t]*;')
-   re_debian_itp1    = re.compile(r'^ * .*ITP.*Closes: #([0-9]+).*$')
-   re_debian_itp2    = re.compile(r'^ * .*Closes: #([0-9]+).*ITP.*$')
-   try:
-      debianChangeLogFile = open(debianChangeLogFileName, 'r', encoding='utf-8')
-      debianChangeLogFileContents = debianChangeLogFile.readlines()
-      n = 0
-      for line in debianChangeLogFileContents:
-         n = n + 1
-         if n == 1:
-            match = re_debian_version.match(line)
-            if match is not None:
-                debianPackage          = match.group(1)
-                debianVersionPrefix    = match.group(2)
-                debianVersionMajor     = int(match.group(3))
-                debianVersionMinor     = int(match.group(4))
-                debianVersionPatch     = int(match.group(5))
-                debianVersionExtra     = match.group(6)
-                debianVersionPackaging = match.group(7)
-                debianDistribution     = match.group(8)
-                debianVersionString    = str(debianVersionMajor) + '.' + \
-                                        str(debianVersionMinor) + '.' + \
-                                        str(debianVersionPatch) + debianVersionExtra
-         elif n > 1:
-            match = re_debian_itp1.match(line)
-            if match is None:
-               match = re_debian_itp2.match(line)
-            if match is not None:
-               # print('ITP: ' + line)
-               debianITP = int(match.group(1))
-               break
-      debianChangeLogFile.close()
-   except Exception as e:
-      sys.stderr.write('ERROR: Unable to read ' + debianChangeLogFileName + ': ' + str(e) + '\n')
-      sys.exit(1)
-
-   if debianPackage is None:
-      sys.stderr.write('ERROR: Cannot find required package versioning details in ' + debianChangeLogFileName + '!\n')
-      sys.exit(1)
-
-   re_debian_standards_version = re.compile(r'^Standards-Version:[ \t]*([0-9\.]*)[ \t]*$')
-   try:
-      debianControlFile = open(debianControlFileName, 'r', encoding='utf-8')
-      debianControlFileContents = debianControlFile.readlines()
-      for line in debianControlFileContents:
-         match = re_debian_standards_version.match(line)
-         if match is not None:
-            debianStandardsVersion = match.group(1)
-      debianControlFile.close()
-   except Exception as e:
-      sys.stderr.write('ERROR: Unable to read ' + debianControlFileName + ': ' + str(e) + '\n')
-      sys.exit(1)
-
-
-# ====== Read RPM configuration =============================================
-rpmSpecFileName  = None
-rpmPackage       = None
-rpmVersionString = None
-
-rpmSpecFileNames = glob.glob('rpm/*.spec')
-if len(rpmSpecFileNames) > 0:
-   rpmSpecFileName     = rpmSpecFileNames[0]
-   rpmVersionPackaging = None
-   re_rpm_name    = re.compile(r'^(Name:[ \t]*)(\S+)')
-   re_rpm_version = re.compile(r'^(Version:[ \t]*)(\d+)\.(\d+)\.(\d+)(.*|)')
-   re_rpm_release = re.compile(r'^(Release:[ \t]*)(\d+)')
-   try:
-      rpmSpecFile = open(rpmSpecFileName, 'r', encoding='utf-8')
-      rpmSpecFileContents = rpmSpecFile.readlines()
-      for line in rpmSpecFileContents:
-         match = re_rpm_version.match(line)
-         if match is not None:
-            rpmVersionMajor = int(match.group(2))
-            rpmVersionMinor = int(match.group(3))
-            rpmVersionPatch = int(match.group(4))
-            rpmVersionExtra = match.group(5)
-            rpmVersionString = str(rpmVersionMajor) + '.' + \
-                               str(rpmVersionMinor) + '.' + \
-                               str(rpmVersionPatch) + rpmVersionExtra
-         else:
-            match = re_rpm_release.match(line)
-            if match is not None:
-               rpmVersionPackaging = int(match.group(2))
-            else:
-               match = re_rpm_name.match(line)
-               if match is not None:
-                  rpmPackage = match.group(2)
-      rpmSpecFile.close()
-   except Exception as e:
-      sys.stderr.write('ERROR: Unable to read ' + rpmSpecFileName + ': ' + str(e) + '\n')
-      sys.exit(1)
-
-
-# ====== Read FreeBSD configuration =========================================
-freeBSDMakefileName  : str | None = None
-freeBSDVersionString : str | None = None
-freeBSDMakefileNames : list[str]  = glob.glob('freebsd/*/Makefile')
-if len(freeBSDMakefileNames) > 0:
-   freeBSDMakefileName = freeBSDMakefileNames[0]
-   re_freebsd_version = re.compile(r'^(DISTVERSION=[ \t]*)(\d+)\.(\d+)\.(\d+)(.*|)')
-   try:
-      freeBSDMakefileFile = open(freeBSDMakefileName, 'r', encoding='utf-8')
-      freeBSDMakefileFileContents = freeBSDMakefileFile.readlines()
-      for line in freeBSDMakefileFileContents:
-         match = re_freebsd_version.match(line)
-         if match is not None:
-            freeBSDVersionMajor = int(match.group(2))
-            freeBSDVersionMinor = int(match.group(3))
-            freeBSDVersionPatch = int(match.group(4))
-            freeBSDVersionExtra = match.group(5)
-            freeBSDVersionString = str(freeBSDVersionMajor) + '.' + \
-                                   str(freeBSDVersionMinor) + '.' + \
-                                   str(freeBSDVersionPatch) + freeBSDVersionExtra
-      freeBSDMakefileFile.close()
-   except Exception as e:
-      sys.stderr.write('ERROR: Unable to read ' + freeBSDMakefileName + ': ' + str(e) + '\n')
-      sys.exit(1)
-
-
-# ====== Read CMakeLists.txt configuration ==================================
-cmakeFileName      : Final[str] = 'CMakeLists.txt'
-cmakeFoundVersion  : bool       = False
-cmakePackage       : str | None = None
-cmakeVersionMajor  : int | None = None
-cmakeVersionMinor  : int | None = None
-cmakeVersionPatch  : int | None = None
-cmakeVersionExtra  : str | None = None
-cmakeVersionString : str | None = None
-
-if os.path.isfile(cmakeFileName):
-   re_cmake_project   = re.compile(r'[ \t]*PROJECT[ \t]*\(([a-zA-Z0-9-+]+)')
-   re_cmakefile_major = re.compile(r'^[Ss][Ee][Tt]\(BUILD_MAJOR[ \t]*"(\d+)"[ \t]*\)')
-   re_cmakefile_minor = re.compile(r'^[Ss][Ee][Tt]\(BUILD_MINOR[ \t]*"(\d+)"[ \t]*\)')
-   re_cmakefile_patch = re.compile(r'^[Ss][Ee][Tt]\(BUILD_PATCH[ \t]*"(\d+)(~[a-zA-Z0-9\.+]+|)"[ \t]*\)')
-   try:
-      cmakeFile = open(cmakeFileName, 'r', encoding='utf-8')
-      cmakeFileContents = cmakeFile.readlines()
-      for line in cmakeFileContents:
-         match = re_cmakefile_major.match(line)
-         if match is not None:
-            cmakeVersionMajor = int(match.group(1))
-         else:
-            match = re_cmakefile_minor.match(line)
-            if match is not None:
-               cmakeVersionMinor = int(match.group(1))
-            else:
-               match = re_cmakefile_patch.match(line)
-               if match is not None:
-                  cmakeVersionPatch = int(match.group(1))
-                  cmakeVersionExtra = match.group(2)
-               else:
-                  match = re_cmake_project.match(line)
-                  if match is not None:
-                     cmakePackage = match.group(1)
-      cmakeFile.close()
-      if (cmakeVersionMajor is not None) and \
-         (cmakeVersionMinor is not None) and \
-         (cmakeVersionPatch is not None) and \
-         (cmakeVersionExtra is not None):
-         cmakeVersionString = str(cmakeVersionMajor) + '.' + \
-                              str(cmakeVersionMinor) + '.' + \
-                              str(cmakeVersionPatch) + cmakeVersionExtra
-   except Exception as e:
-      sys.stderr.write('ERROR: Unable to read ' + cmakeFileName + ': ' + str(e) + '\n')
-      sys.exit(1)
-
-
-# ====== Read configure.ac configuration ====================================
-autoconfFoundVersion  : bool       = False
-autoconfPackage       : str | None = None
-autoconfVersionMajor  : int | None = None
-autoconfVersionMinor  : int | None = None
-autoconfVersionPatch  : int | None = None
-autoconfVersionExtra  : str | None = None
-autoconfVersionString : str | None = None
-
-for autoconfFileName in [ 'configure.ac', 'configure.in' ]:
-   if os.path.isfile(autoconfFileName):
-      break
-
-if os.path.isfile(autoconfFileName):
-   re_autoconffile_version = re.compile(r'^AC_INIT\([ \t]*\[(.*)\][ \t]*,[ \t]*\[(\d).(\d).(\d+)([~+][a-zA-Z0-9\.+]+|)\][ \t]*,[ \t]*\[(.*)\][ \t]*\)')
-   try:
-      autoconfFile = open(autoconfFileName, 'r', encoding='utf-8')
-      autoconfFileContents = autoconfFile.readlines()
-      for line in autoconfFileContents:
-         match = re_autoconffile_version.match(line)
-         if match is not None:
-            autoconfPackage      = match.group(1)
-            autoconfVersionMajor = int(match.group(2))
-            autoconfVersionMinor = int(match.group(3))
-            autoconfVersionPatch = int(match.group(4))
-            autoconfVersionExtra = match.group(5)
-            autoconfVersionString = str(autoconfVersionMajor) + '.' + \
-                                    str(autoconfVersionMinor) + '.' + \
-                                    str(autoconfVersionPatch) + autoconfVersionExtra
-            break
-      autoconfFile.close()
-   except Exception as e:
-      sys.stderr.write('ERROR: Unable to read ' + autoconfFileName + ': ' + str(e) + '\n')
-      sys.exit(1)
-
-
-# ====== Read configure.ac configuration ====================================
-otherFoundVersion  = False
-otherPackage       = None
-otherVersionMajor  = None
-otherVersionMinor  = None
-otherVersionPatch  = None
-otherVersionExtra  = None
-otherVersionString = None
-
-for otherFileName in [ 'version' ]:
-   if os.path.isfile(otherFileName):
-      break
-
-if os.path.isfile(otherFileName):
-   re_otherfile_version = re.compile(r'(\S+) (\d).(\d).(\d+)([~+][a-zA-Z0-9\.+]+|)')
-   try:
-      otherFile = open(otherFileName, 'r', encoding='utf-8')
-      otherFileContents = otherFile.readlines()
-      line = otherFileContents[0]
-      match = re_otherfile_version.match(line)
-      if match is not None:
-         otherPackage      = match.group(1)
-         otherVersionMajor = int(match.group(2))
-         otherVersionMinor = int(match.group(3))
-         otherVersionPatch = int(match.group(4))
-         otherVersionExtra = match.group(5)
-         otherVersionString = str(otherVersionMajor) + '.' + \
-                                 str(otherVersionMinor) + '.' + \
-                                 str(otherVersionPatch) + otherVersionExtra
-      otherFile.close()
-   except Exception as e:
-      sys.stderr.write('ERROR: Unable to read ' + otherFileName + ': ' + str(e) + '\n')
-      sys.exit(1)
-
-
-# ====== Check versions =====================================================
-versionMajor : int = 0
-versionMinor : int = 0
-versionPatch : int = 0
-versionExtra : str = ""
-if cmakeVersionString is not None:
-   assert cmakeVersionMajor is not None
-   assert cmakeVersionMinor is not None
-   assert cmakeVersionPatch is not None
-   assert cmakeVersionExtra is not None
-   package       = cmakePackage
-   versionString = cmakeVersionString
-   versionMajor  = cmakeVersionMajor
-   versionMinor  = cmakeVersionMinor
-   versionPatch  = cmakeVersionPatch
-   versionExtra  = cmakeVersionExtra
-elif autoconfVersionString is not None:
-   assert autoconfVersionMajor is not None
-   assert autoconfVersionMinor is not None
-   assert autoconfVersionPatch is not None
-   assert autoconfVersionExtra is not None
-   package       = autoconfPackage
-   versionString = autoconfVersionString
-   versionMajor  = autoconfVersionMajor
-   versionMinor  = autoconfVersionMinor
-   versionPatch  = autoconfVersionPatch
-   versionExtra  = autoconfVersionExtra
-elif otherVersionString is not None:
-   assert otherVersionMajor is not None
-   assert otherVersionMinor is not None
-   assert otherVersionPatch is not None
-   assert otherVersionExtra is not None
-   package       = otherPackage
-   versionString = otherVersionString
-   versionMajor  = otherVersionMajor
-   versionMinor  = otherVersionMinor
-   versionPatch  = otherVersionPatch
-   versionExtra  = otherVersionExtra
-else:
-   sys.stderr.write('ERROR: Unable to find version in ' + cmakeFileName + ', ' + autoconfFileName + ' or ' + otherFileName + '!\n')
-   sys.exit(1)
-
-if cmakeVersionString is not None:
-   sys.stdout.write('Version from CMakefile file:         ' + cmakeVersionString + '   (in ' + cmakeFileName + ')\n')
-elif autoconfVersionString is not None:
-   sys.stdout.write('Version from autoconf/automake file: ' + autoconfVersionString + '   (in ' + autoconfFileName + ')\n')
-
-if debianVersionString is not None:
-   sys.stdout.write('Version from Debian changelog file:  ' + debianVersionString + '   (in ' + debianChangeLogFileName + ')\n')
-   if debianVersionString != versionString:
-      sys.stderr.write('ERROR: Debian version does not match build version!\n')
-      sys.exit(1)
-
-if ( (rpmSpecFileName is not None) and (rpmVersionString is not None) ):
-   sys.stdout.write('Version from RPM spec file:          ' + rpmVersionString + '   (in ' + rpmSpecFileName + ')\n')
-   if rpmVersionString != versionString:
-      sys.stderr.write('ERROR: RPM version does not match build version!\n')
-      sys.exit(1)
-
-if ( (freeBSDMakefileName is not None) and (freeBSDVersionString is not None) ):
-   sys.stdout.write('Version from FreeBSD ports Makefile: ' + freeBSDVersionString + '   (in ' + freeBSDMakefileName + ')\n')
-   if freeBSDVersionString != versionString:
-      sys.stderr.write('WARNING: FreeBSD ports version does not match build version!\n')
-
-if package is None:
-   if debianPackage is not None:
-      package = debianPackage
-   elif rpmPackage is not None:
-      package = rpmPackage
+   if cmake is not None:
+      buildVersion = cmake.version.copy()
+      package      = cmake.package
+   elif autoconfTargets:
+      buildVersion = autoconfTargets[0].version.copy()
+      package      = autoconfTargets[0].package
+   elif versionFile is not None:
+      buildVersion = versionFile.version.copy()
+      package      = versionFile.package
    else:
-      sys.stderr.write('ERROR: Unable to find package name!\n')
-      sys.exit(1)
+      autoconfNames : str = '/'.join(str(p) for p in AUTOCONF_FILES)
+      fail(f'Unable to find version in {CMAKE_FILE}, {autoconfNames} or {VERSION_FILE}!')
 
+   if package is None:
+      package = next((acTarget.package for acTarget in autoconfTargets if acTarget.package), None)
+   if (package is None) and (versionFile is not None):
+      package = versionFile.package
+   if (package is None) and (debian is not None):
+      package = debian.package
+   if (package is None) and (rpm is not None):
+      package = rpm.package
+   if package is None:
+      fail('Unable to find package name!')
 
-# ====== Version bump =======================================================
-for i in range(1, len(sys.argv)):
-   if (sys.argv[i] == '-M') or (sys.argv[i] == '--major'):
-      versionMajor = versionMajor + 1
-      versionMinor = 0
-      versionPatch = 0
-      versionExtra = ""
+   # ------ Report detected versions and warn on mismatches -----------------
+   ac : AutoconfTarget
+   if cmake is not None:
+      sys.stdout.write(f'Version from CMakeLists file:        {cmake.version}   (in {cmake.path})\n')
+   for ac in autoconfTargets:
+      sys.stdout.write(f'Version from autoconf/automake file: {ac.version}   (in {ac.path})\n')
+      if ac.version != buildVersion:
+         warn(f'Autoconf version ({ac.version} in {ac.path}) does not match build version ({buildVersion})!')
+   if versionFile is not None:
+      sys.stdout.write(f'Version from version file:           {versionFile.version}   (in {versionFile.path})\n')
+      if versionFile.version != buildVersion:
+         warn(f'Version file ({versionFile.version} in {versionFile.path}) does not match build version ({buildVersion})!')
 
-   elif (sys.argv[i] == '-m') or (sys.argv[i] == '--minor'):
-      versionMinor = versionMinor + 1
-      versionPatch = 0
-      versionExtra = ""
+   if debian is not None:
+      sys.stdout.write(f'Version from Debian changelog file:  {debian.version}   (in {debian.changelogPath})\n')
+      if debian.version != buildVersion:
+         warn(f'Debian version ({debian.version}) does not match build version ({buildVersion})!')
 
-   elif (sys.argv[i] == '-p') or (sys.argv[i] == '--patch'):
-      if versionExtra == "":
-         versionPatch = versionPatch + 1
-      versionExtra = ""
+   if rpm is not None:
+      sys.stdout.write(f'Version from RPM spec file:          {rpm.version}   (in {rpm.path})\n')
+      if rpm.version != buildVersion:
+         warn(f'RPM version ({rpm.version}) does not match build version ({buildVersion})!')
 
-   elif (sys.argv[i] == '-e') or (sys.argv[i] == '--extra') or (sys.argv[i][0:8] == '--extra='):
-      if ((versionExtra == '') or (sys.argv[i][8:] != '')):
-         if sys.argv[i][8:] == '':
-            versionExtra = '~alpha1.0'
-         else:
-            if ((sys.argv[i][8:9] == '~') or (sys.argv[i][8:9] == '+')):
-               versionExtra = sys.argv[i][8:]
+   if freebsd is not None:
+      sys.stdout.write(f'Version from FreeBSD ports Makefile: {freebsd.version}   (in {freebsd.path})\n')
+      if freebsd.version != buildVersion:
+         warn(f'FreeBSD ports version ({freebsd.version}) does not match build version ({buildVersion})!')
+
+   # ------ Parse CLI bump options ------------------------------------------
+   newVersion      : Version    = buildVersion.copy()
+   newDistribution : str | None = debian.distribution if debian is not None else None
+   arg             : str
+
+   for arg in sys.argv[1:]:
+      match arg:
+         case '-M' | '--major':
+            newVersion.bumpMajor()
+         case '-m' | '--minor':
+            newVersion.bumpMinor()
+         case '-p' | '--patch':
+            newVersion.bumpPatch()
+         case '-e' | '--extra':
+            newVersion.bumpExtra('')
+         case _ if arg.startswith('--extra='):
+            newVersion.bumpExtra(arg.removeprefix('--extra='))
+         case '-r' | '--release':
+            newVersion.makeRelease()
+         case _ if arg.startswith('--distribution='):
+            requestedDist : str = arg.removeprefix('--distribution=')
+            if not requestedDist:
+               fail('Empty distribution specified for --distribution=!')
+            if debian is None:
+               warn(f'Ignoring --distribution={requestedDist} because {DEBIAN_CHANGELOG_FILE} is not present.')
             else:
-               versionExtra = '~' + sys.argv[i][8:]
-            match = re.match(r'^([~+].*)(\d+)$', versionExtra)
-            if match is None:
-               versionExtra = versionExtra + '0'
+               sys.stderr.write(f'Replacing distribution {newDistribution} by {requestedDist}.\n')
+               newDistribution = requestedDist
+         case _:
+            sys.stderr.write(usageText(sys.argv[0]))
+            return 1
+
+   sys.stdout.write(f'New version:                         {newVersion}\n')
+
+   versionChanged      : Final[bool] = (newVersion != buildVersion)
+   distributionChanged : Final[bool] = (debian is not None) and (newDistribution != debian.distribution)
+   hasOutOfSyncFile    : Final[bool] = (
+      any(acTarget.version != newVersion for acTarget in autoconfTargets) or
+      ((versionFile is not None) and (versionFile.version != newVersion)) or
+      ((debian is not None) and (debian.version != newVersion)) or
+      ((rpm is not None) and (rpm.version != newVersion)) or
+      ((freebsd is not None) and (freebsd.version != newVersion))
+   )
+
+   if (len(sys.argv) <= 1) or not (versionChanged or distributionChanged or hasOutOfSyncFile):
+      sys.stdout.write('No change -> exiting.\n')
+      return 1
+
+   # ------ Check Debian ITP status if needed -------------------------------
+   activeItp : int | None = None
+   if debian is not None:
+      if debian.itp is not None:
+         activeItp = resolveDebianItp(debian.package, debian.itp)
       else:
-         match = re.match(r'^([~+].*[^\d])(\d+)$', versionExtra)
-         if match is not None:
-            extra : int = int(match.group(2)) + 1
-            versionExtra = match.group(1) + str(extra)
-         else:
-            sys.stderr.write('ERROR: Unable to increment extra version ' + versionExtra + '!\n')
-            sys.exit(1)
+         sys.stdout.write('No Debian ITP found.\n')
 
-   elif (sys.argv[i] == '-r') or (sys.argv[i] == '--release'):
-      versionExtra = ''
+   # ------ Stage updates, preview diffs, and apply atomically --------------
+   staging : Final[StagingManager] = StagingManager()
+   signal.signal(signal.SIGTERM, handleTermination)
 
-   elif sys.argv[i][0:15] == '--distribution=':
-      sys.stderr.write('Replacing distribution ' + str(debianDistribution) + ' by ' + sys.argv[i][15:] + '.\n')
-      debianDistribution = sys.argv[i][15:]
-
-   else:
-      sys.stderr.write('Usage: ' + sys.argv[0] + ' [-M|--major | -m|--minor | -p|--patch  -e|--extra|--extra=label | -r|--release] [--distribution=Ubuntu/Debian distribution]\n')
-      sys.exit(1)
-
-
-# ======= Check new version =================================================
-versionString = str(versionMajor) + '.' + str(versionMinor) + '.' + \
-                str(versionPatch) + versionExtra
-sys.stdout.write('New version:                         ' + versionString + '\n')
-
-if cmakeVersionString is not None:
-   if (versionMajor == cmakeVersionMajor) and \
-      (versionMinor == cmakeVersionMinor) and \
-      (versionPatch == cmakeVersionPatch) and \
-      (versionExtra == cmakeVersionExtra):
-      sys.stdout.write('No change -> exiting.\n')
-      sys.exit(1)
-elif autoconfVersionString is not None:
-   if (versionMajor == autoconfVersionMajor) and \
-      (versionMinor == autoconfVersionMinor) and \
-      (versionPatch == autoconfVersionPatch) and \
-      (versionExtra == autoconfVersionExtra):
-      sys.stdout.write('No change -> exiting.\n')
-      sys.exit(1)
-
-
-# ====== Check, whether ITP has been fulfilled  =============================
-if ( (debianPackage is not None) and (debianITP is not None) ):
-   sys.stdout.write('Searching package in Debian (ITP #' + str(debianITP) + ') ... ')
    try:
-      webFile = urllib.request.urlopen('https://tracker.debian.org/pkg/' + debianPackage)
-      webFileContents = webFile.read().decode('utf-8')
-      webFile.close()
-      # Package *is* or *was* in Debian?
+      if (cmake is not None) and (versionChanged or (cmake.version != newVersion)):
+         stageCmake(staging, cmake, newVersion)
 
-      if re.search('package is gone', webFileContents):
-         # Package was in Debian => There is need for a new ITP entry!
-         debianPackageStatus = 'GONE'
-         sys.stdout.write('GONE!\n')
-      else:
-         # Package is still in Debian!
-         debianPackageStatus = 'EXISTING'
-         debianITP           = None   # No need to move the ITP entry!
-         sys.stdout.write('YES -> nothing to do\n')
-   except urllib.error.HTTPError as e:
-      if e.code == 404:
-         # => Package is and was not in Debian!
-         sys.stdout.write('NO -> ITP\n')
-         debianPackageStatus = 'ITP'
-elif debianPackage is not None:
-   sys.stdout.write('No Debian ITP found.\n')
+      for ac in autoconfTargets:
+         if versionChanged or (ac.version != newVersion):
+            stageAutoconf(staging, ac, newVersion)
 
+      if (versionFile is not None) and (versionChanged or (versionFile.version != newVersion)):
+         stageVersionFile(staging, versionFile, newVersion)
 
-# ====== Update CMakeLists.txt ==============================================
-if cmakeVersionString is not None:
-   cmakeFileNew = open(cmakeFileName + '.new', 'w', encoding='utf-8')
+      if (debian is not None) and (versionChanged or distributionChanged or (debian.version != newVersion)):
+         assert newDistribution is not None
+         stageDebian(
+            staging        = staging,
+            target         = debian,
+            newVersion     = newVersion,
+            newDist        = newDistribution,
+            maintainer     = config.maintainer,
+            activeItp      = activeItp,
+            versionChanged = (versionChanged or (debian.version != newVersion))
+         )
 
-   updatedMajor = False
-   updatedMinor = False
-   updatedPatch = False
-   for line in cmakeFileContents:
-      match = re_cmakefile_major.match(line)
-      if match is not None:
-         cmakeFileNew.write('SET(BUILD_MAJOR "' + str(versionMajor) + '")\n')
-         updatedMajor = True
-      else:
-         match = re_cmakefile_minor.match(line)
-         if match is not None:
-            cmakeFileNew.write('SET(BUILD_MINOR "' + str(versionMinor) + '")\n')
-            updatedMinor = True
-         else:
-            match = re_cmakefile_patch.match(line)
-            if match is not None:
-               cmakeFileNew.write('SET(BUILD_PATCH "' + str(versionPatch) + versionExtra + '")\n')
-               updatedPatch = True
-            else:
-               cmakeFileNew.write(line)
+      if (rpm is not None) and (versionChanged or (rpm.version != newVersion)):
+         stageRpm(staging, rpm, newVersion, config.maintainer)
 
-   cmakeFileNew.close()
-   if (updatedMajor == False) or (updatedMinor == False) or (updatedPatch == False):
-      sys.stderr.write('ERROR: ' + cmakeFileName + ' update failed! Check entries!\n')
-      sys.exit(1)
+      if (freebsd is not None) and (versionChanged or (freebsd.version != newVersion)):
+         stageFreebsd(staging, freebsd, newVersion)
 
+      staging.showDiffs()
 
-# ====== Update configure.ac ================================================
-elif autoconfVersionString is not None:
-   autoconfFileNew = open(autoconfFileName + '.new', 'w', encoding='utf-8')
+      if not promptYesNo('Apply update?'):
+         return 0
 
-   updatedMajor = False
-   updatedMinor = False
-   updatedPatch = False
-   for line in autoconfFileContents:
-      match = re_autoconffile_version.match(line)
-      if match is not None:
-         autoconfFileNew.write('AC_INIT([' + match.group(1) + '], ' +
-                               '[' + str(versionMajor) + '.' + str(versionMinor) + '.' + str(versionPatch) + versionExtra + '], ' +
-                               '[' + match.group(6) + '])\n')
-         updated = True
-      else:
-         autoconfFileNew.write(line)
+      staging.applyAll()
+      sys.stdout.write('Done!\n')
 
-   autoconfFileNew.close()
-   if (updated == False):
-      sys.stderr.write('ERROR: ' + autoconfFileName + ' update failed! Check entries!\n')
-      sys.exit(1)
+      # ------ Finalize upstream release (ChangeLog and signed Git tag) -----
+      if versionChanged and (newVersion.extra == ''):
+         sys.stdout.write('New release!\n')
+
+         if CHANGELOG_FILE.is_file():
+            sys.stdout.write(f'Updating {CHANGELOG_FILE} ...\n')
+            changelogTmp : Final[Path] = staging.registerTemp(Path(f'{CHANGELOG_FILE}.new'))
+            clOut        : BinaryIO
+            try:
+               with changelogTmp.open('wb') as clOut:
+                  subprocess.run(['git', 'log', '-v', '.'], stdout=clOut, check=True)
+               changelogTmp.replace(CHANGELOG_FILE)
+            except (OSError, subprocess.CalledProcessError) as e:
+               fail(f'Failed to update {CHANGELOG_FILE} from git log: {e}')
+
+         newGitTag : Final[str] = f'{package}-{newVersion}'
+         if promptYesNo(f'Commit and create signed Git tag {newGitTag}?'):
+            # subprocess.run(['git', 'clean', '-df'], check=True)
+            try:
+               subprocess.run(['git', 'commit', '-a', '-m', f'New release {newGitTag}.'], check=True)
+               subprocess.run(['git', 'tag', '-s', newGitTag, '-m', f'New release {newGitTag}.'], check=True)
+            except (OSError, subprocess.CalledProcessError) as e:
+               fail(f'Git release tagging failed: {e}')
+
+   finally:
+      staging.cleanup()
+
+   return 0
 
 
-# ====== Update debian/changelog ============================================
-if debianVersionString is not None:
-   assert debianPackage       is not None
-   assert debianVersionPrefix is not None
-   assert debianDistribution  is not None
-   debianNewChangeLogEntry : bool   = (cmakeVersionExtra == '') or (autoconfVersionExtra == '')
-   debianNewChangeLogFile  : TextIO = open(debianChangeLogFileName + '.new', 'w', encoding='utf-8')
-
-   nn              : int        = 0
-   ee              : int        = 0
-   inFirstEntry    : bool       = True
-   re_empty_line   : re.Pattern[str] = re.compile(r'^[\s]*$')
-   re_end_of_entry : re.Pattern[str] = re.compile(r'^ -- .* +[\d][\d][\d][\d]')
-   for line in debianChangeLogFileContents:
-      nn = nn + 1
-
-       # ------ Update existing entry ---------------------------------------
-      if nn == 1:
-         match = re.search('[a-zA-Z-+~]+', debianVersionPackaging)
-         if match is not None:
-            newVersionPackaging = '1' + match.group(0) + '1'
-         else:
-            newVersionPackaging = '1'
-         debianNewChangeLogFile.write(debianPackage + ' (' + debianVersionPrefix + versionString + '-' + newVersionPackaging + ') ' + \
-                                      debianDistribution + '; urgency=medium\n')
-
-         # ------ Create new entry ------------------------------------------
-         if debianNewChangeLogEntry == True:
-            now = time.strftime('%a, %d %b %Y %H:%M:%S %z', time.localtime())
-            debianNewChangeLogFile.write('\n')
-            debianNewChangeLogFile.write('  * New upstream release.\n')
-            if debianITP is not None:
-               debianNewChangeLogFile.write('  * Closes: #' + str(debianITP) + ' (ITP).\n')
-            if ((debianStandardsVersion is not None) and
-                (debianStandardsVersion != DEBIAN_STANDARDS_VERSION)):
-               debianNewChangeLogFile.write('  * debian/control: Updated standards version to ' + DEBIAN_STANDARDS_VERSION + '.\n')
-            debianNewChangeLogFile.write('\n')
-            debianNewChangeLogFile.write(' -- ' + packageMaintainer + '  ' + now + '\n\n')
-            inFirstEntry = False
-
-
-      if ((nn > 1) or (debianNewChangeLogEntry == True)):
-         # ------ Not a new entry: update maintainer and time ---------------
-         if ((inFirstEntry == True) and (debianNewChangeLogEntry == False)):
-            match = re_empty_line.match(line)
-            if match is not None:
-               ee = ee + 1
-               if (ee == 2) and (debianITP is not None):
-                  debianNewChangeLogFile.write('  * Closes: #' + str(debianITP) + ' (ITP).\n')
-               if ((ee == 2) and
-                   (debianStandardsVersion is not None) and
-                   (debianStandardsVersion != DEBIAN_STANDARDS_VERSION)):
-                  debianNewChangeLogFile.write('  * debian/control: Updated standards version to ' + DEBIAN_STANDARDS_VERSION + '.\n')
-            match = re_end_of_entry.match(line)
-            if match is not None:
-               now = time.strftime('%a, %d %b %Y %H:%M:%S %z', time.localtime())
-               debianNewChangeLogFile.write(' -- ' + packageMaintainer + '  ' + now + '\n')
-               inFirstEntry = False
-               continue
-
-         # ------ Is there is an existing ITP entry, do not add it ----------
-         # The new ITP entry has been written above!
-         if debianITP is not None:
-            match = re_debian_itp1.match(line)
-            if match is None:
-               match = re_debian_itp2.match(line)
-            if match is not None:
-               # Drop old ITP line. Only the latest entry should contain an ITP!
-               continue
-
-         # ------ Else: just copy existing line -----------------------------
-         debianNewChangeLogFile.write(line)
-
-   debianNewChangeLogFile.close()
-
-   # ------ Update standards version in debian/control ----------------------
-   if ((debianStandardsVersion is not None) and
-       (debianStandardsVersion != DEBIAN_STANDARDS_VERSION)):
-
-      debianNewControlFile = open(debianControlFileName + '.new', 'w', encoding='utf-8')
-
-      for line in debianControlFileContents:
-         match = re_debian_standards_version.match(line)
-         if match is not None:
-            debianNewControlFile.write('Standards-Version: ' + DEBIAN_STANDARDS_VERSION + '\n')
-         else:
-            debianNewControlFile.write(line)
-
-      debianNewControlFile.close()
-
-
-# ====== Update RPM spec file ===============================================
-if ( (rpmSpecFileName is not None) and (rpmVersionString is not None) ):
-   rpmSpecFileNew = open(rpmSpecFileName + '.new', 'w', encoding='utf-8')
-
-   re_rpm_changelog = re.compile(r'^%changelog[ \t]*$')
-   inChangeLog = False
-
-   for line in rpmSpecFileContents:
-      if inChangeLog == False:
-         match = re_rpm_version.match(line)
-         if match is not None:
-            rpmSpecFileNew.write(match.group(1) + versionString + '\n')
-         else:
-            match = re_rpm_release.match(line)
-            if match is not None:
-               rpmSpecFileNew.write(match.group(1) + '1\n')
-            else:
-               match = re_rpm_changelog.match(line)
-               if match is not None:
-                  inChangeLog = True
-               # ------ Copy line from original file ------------------------
-               rpmSpecFileNew.write(line)
-
-      # ------ Update ChangeLog ---------------------------------------------
-      else:
-         if versionExtra == '':
-            now = time.strftime('%a %b %d %Y', time.localtime())
-            rpmSpecFileNew.write('* ' + now + ' ' + packageMaintainer + ' - ' + versionString + '-1\n')
-            rpmSpecFileNew.write('- New upstream release.\n')
-         rpmSpecFileNew.write(line)
-         inChangeLog = False
-
-   rpmSpecFileNew.close()
-
-
-# ====== Update FreeBSD ports Makefile ======================================
-if ( (freeBSDMakefileName is not None) and (freeBSDVersionString is not None) ):
-   freeBSDMakefileFileNew = open(freeBSDMakefileName + '.new', 'w', encoding='utf-8')
-
-   re_rpm_changelog = re.compile(r'^%changelog[ \t]*$')
-   inChangeLog = False
-
-   for line in freeBSDMakefileFileContents:
-      match = re_freebsd_version.match(line)
-      if match is not None:
-         freeBSDMakefileFileNew.write(match.group(1) + versionString + '\n')
-      else:
-         # ------ Copy line from original file ------------------------------
-         freeBSDMakefileFileNew.write(line)
-
-   freeBSDMakefileFileNew.close()
-
-
-# ====== Update version file ================================================
-if otherVersionString is not None:
-   assert otherFileName is not None
-   assert otherPackage is not None
-   otherFileNew = open(otherFileName + '.new', 'w', encoding='utf-8')
-   otherFileNew.write(otherPackage + ' ' +
-                      str(versionMajor) + '.' + str(versionMinor) + '.' + str(versionPatch) + versionExtra + '\n')
-   otherFileNew.close()
-
-
-# ====== Check result =======================================================
-if cmakeVersionString is not None:
-   showDiff(cmakeFileName, cmakeFileName + '.new')
-elif autoconfVersionString is not None:
-   showDiff(autoconfFileName, autoconfFileName + '.new')
-
-if debianVersionString is not None:
-   showDiff(debianChangeLogFileName, debianChangeLogFileName + '.new')
-   if debianStandardsVersion != DEBIAN_STANDARDS_VERSION:
-      showDiff(debianControlFileName, debianControlFileName + '.new')
-if rpmSpecFileName is not None:
-   showDiff(rpmSpecFileName, rpmSpecFileName + '.new')
-if freeBSDMakefileName is not None:
-   showDiff(freeBSDMakefileName, freeBSDMakefileName + '.new')
-
-
-# ====== Apply changes ======================================================
-applyChanges = input('\x1b[34mApply update? [yes/no]?\x1b[0m ')
-if ((applyChanges != 'yes') and (applyChanges != 'y')):
-   sys.exit(0)
-
-# ------ Update files -------------------------------------------------------
-if cmakeVersionString is not None:
-   applyUpdate(cmakeFileName + '.new', cmakeFileName)
-elif autoconfVersionString is not None:
-   applyUpdate(autoconfFileName + '.new', autoconfFileName)
-
-if debianVersionString is not None:
-   applyUpdate(debianChangeLogFileName + '.new', debianChangeLogFileName)
-   if debianStandardsVersion != DEBIAN_STANDARDS_VERSION:
-      applyUpdate(debianControlFileName + '.new', debianControlFileName)
-if ( (rpmSpecFileName is not None) and (rpmVersionString is not None) ):
-   applyUpdate(rpmSpecFileName + '.new', rpmSpecFileName)
-if ( (freeBSDMakefileName is not None) and (freeBSDVersionString is not None) ):
-   applyUpdate(freeBSDMakefileName + '.new', freeBSDMakefileName)
-if otherVersionString is not None:
-   applyUpdate(otherFileName + '.new', otherFileName)
-sys.stdout.write('Done!\n')
-
-# ------ Release version ----------------------------------------------------
-if versionExtra == '':
-   sys.stdout.write('New release!\n')
-
-   # ------ Update changelog ------------------------------------------------
-   pathname = os.path.dirname(sys.argv[0])
-   if os.path.isfile("ChangeLog"):
-      sys.stdout.write('Updating ChangeLog ...\n')
-      subprocess.call('git log -v . >ChangeLog.new && mv ChangeLog.new ChangeLog', shell = True)
-
-   # ------ Create Git tag --------------------------------------------------
-   newGitTag = package + '-' + versionString
-   applyChanges = input('\x1b[34mCommit and create signed Git tag ' + newGitTag + '? [yes/no]?\x1b[0m ')
-   if ((applyChanges == 'yes') or (applyChanges == 'y')):
-      subprocess.call([ 'git', 'clean', '-df' ])
-      subprocess.call([ 'git', 'commit', '-a', '-m', 'New release ' + newGitTag + '.' ])
-      subprocess.call([ 'git', 'tag', '-s', newGitTag, '-m', 'New release ' + newGitTag + '.' ])
+if __name__ == '__main__':
+   try:
+      sys.exit(main())
+   except KeyboardInterrupt:
+      sys.stdout.write('\nAborted.\n')
+      sys.exit(130)

@@ -49,10 +49,10 @@ CI_TOOLS="
 "
 
 WORKFLOWS="
-   freebsd.yml
-   linux-debian.yml
-   linux-fedora.yml
-   linux-ubuntu.yml
+   freebsd.yaml
+   linux-debian.yaml
+   linux-fedora.yaml
+   linux-ubuntu.yaml
 "
 
 

@@ -50,6 +50,7 @@ if [ ! -e ./packaging.conf ] ; then
    echo >&2 "ERROR: packaging.conf not found!"
    exit 1
 fi
+# shellcheck disable=SC1091
 . ./packaging.conf
 
 CHANGELOG_HEADER="$(head -n1 debian/changelog)"
