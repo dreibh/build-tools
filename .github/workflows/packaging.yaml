@@ -28,6 +28,8 @@ jobs:
   # ====== Ubuntu Linux =====================================================
   ubuntu-packaging:
     name: Ubuntu Packaging
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
@@ -42,6 +44,8 @@ jobs:
   # ====== Debian Linux =====================================================
   debian-packaging:
     name: Debian Packaging
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     container:
       image: debian:unstable
@@ -59,6 +63,8 @@ jobs:
   # ====== Fedora Linux =====================================================
   fedora-packaging:
     name: Fedora Packaging
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     container:
       # The GitHub runner issue with Mock seems to be fixed now:
