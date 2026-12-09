@@ -31,88 +31,207 @@
 set -euo pipefail
 
 
-DIRNAME="$(dirname "$0")"
+DIRNAME="$(cd "$(dirname "$0")" && pwd)"
+export PATH="${DIRNAME}:${PATH}"
 
-# mapfile -t manpages < <(find . -name "*.[0-9]" -and ! -name "*.so.*")
-# for manpage in "${manpages[@]}" ; do
+DIFF_OPTS=( )
+if diff --color=auto /dev/null /dev/null >/dev/null 2>&1 ; then
+   DIFF_OPTS+=( "--color=auto" )
+fi
+
+currentUsageFile=""
+currentUpdatedFile=""
+
+
+# ###### Clean up temporary files ###########################################
+cleanup()
+{
+   if [ -n "${currentUsageFile}" ] && [ -e "${currentUsageFile}" ] ; then
+      rm -f "${currentUsageFile}"
+   fi
+   if [ -n "${currentUpdatedFile}" ] && [ -e "${currentUpdatedFile}" ] ; then
+      rm -f "${currentUpdatedFile}"
+   fi
+}
+
+
+# ###### Strip existing usage block before scanning source ##################
+stripUsageBlock()
+{
+   local file="$1"
+   sed '/BEGIN-OF-USAGE-BLOCK/,/END-OF-USAGE-BLOCK/d' "${file}"
+}
+
+
+trap cleanup EXIT INT TERM
+
+if [ $# -lt 1 ] ; then
+   echo >&2 "Usage: $0 [-h|--help] manpage [...]"
+   exit 1
+fi
+if [ "$1" == "-h" ] || [ "$1" == "--help" ] ; then
+   echo "Usage: $0 [-h|--help] manpage [...]"
+   exit 0
+fi
 
 while [ $# -gt 0 ] ; do
    manpage="$1"
    shift
    print-utf8 -n -s "\e[34m====== ${manpage} " "=" "=\e[0m"
 
+   if [ ! -f "${manpage}" ] ; then
+      echo >&2 "ERROR: Manpage ${manpage} not found!"
+      exit 1
+   fi
+
    # ====== Find the program ================================================
    directory="$(dirname "${manpage}")"
-   program="$(basename --suffix="" "${manpage}")"
+   program="$(basename "${manpage}")"
    program="${program%.*}"
+
+   firstLine=""
+   if [ -f "${directory}/${program}" ] ; then
+      IFS= read -r firstLine < "${directory}/${program}" || true
+   fi
 
    # ====== Set the options =================================================
    options=( )
    type="source"
-   if [ -e "${directory}/${program}.cc" ] ; then
-      source="${program}.cc"
-      options+=( "-F" "usage-c++" )
-      if grep -qE "^#include.*<boost/program_options.hpp>" "${directory}/${source}" ; then
-         options+=( "--with-boost" )
+   source=""
+   for ext in cc cpp cxx ; do
+      if [ -f "${directory}/${program}.${ext}" ] ; then
+         source="${program}.${ext}"
+         options+=( "-F" "usage-c++" )
+         if grep -qE "^[ \t]*#[ \t]*include[ \t]*<boost/program_options\.hpp>" "${directory}/${source}" ; then
+            options+=( "--with-boost" )
+         fi
+         break
       fi
-   elif [ -e "${directory}/${program}.c" ] ; then
-      source="${program}.c"
-      options+=( "-F" "usage-c" )
-   elif [ -e "${directory}/${program}.py" ] || ( [ -e "${directory}/${program}" ] && head -n 1 "${directory}/${program}" | grep -q "python" ); then
-      source="${program}"
-      if [ -e "${directory}/${program}.py" ]; then
-         source="${program}.py"
+   done
+
+   if [ -z "${source}" ] ; then
+      if [ -f "${directory}/${program}.c" ] ; then
+         source="${program}.c"
+         options+=( "-F" "usage-c" )
+      elif [ -f "${directory}/${program}.py" ] || [[ "${firstLine}" =~ ^#!.*python ]] ; then
+         source="${program}"
+         if [ -f "${directory}/${program}.py" ] ; then
+            source="${program}.py"
+         fi
+         options+=( "-F" "usage-python" )
+         type="python"
+      elif [ -f "${directory}/${program}.pl" ] || [[ "${firstLine}" =~ ^#!.*perl ]] ; then
+         source="${program}"
+         if [ -f "${directory}/${program}.pl" ] ; then
+            source="${program}.pl"
+         fi
+         options+=( "-F" "usage-perl" )
+         type="perl"
+      elif [ -f "${directory}/${program}.R" ] || [ -f "${directory}/${program}.r" ] || [[ "${firstLine}" =~ ^#!.*(Rscript|R([[:space:]]|$)) ]] ; then
+         source="${program}"
+         if [ -f "${directory}/${program}.R" ] ; then
+            source="${program}.R"
+         elif [ -f "${directory}/${program}.r" ] ; then
+            source="${program}.r"
+         fi
+         options+=( "-F" "usage-r" )
+         type="r"
+      elif [ -f "${directory}/${program}.sh" ] || [ -f "${directory}/${program}.bash" ] || [[ "${firstLine}" =~ ^#!.*(sh|bash|dash|ksh|zsh) ]] ; then
+         source="${program}"
+         if [ -f "${directory}/${program}.sh" ] ; then
+            source="${program}.sh"
+         elif [ -f "${directory}/${program}.bash" ] ; then
+            source="${program}.bash"
+         fi
+         options+=( "-F" "usage-shell" )
+         type="shell"
+      else
+         echo >&2 "ERROR: Cannot find source for manpage ${manpage}!"
+         exit 1
       fi
-      options+=( "-F" "usage-python" )
-      type="python"
-   elif [ -e "${directory}/${program}.pl" ] || ( [ -e "${directory}/${program}" ] && head -n 1 "${directory}/${program}" | grep -q "perl" ); then
-      source="${program}"
-      if [ -e "${directory}/${program}.pl" ]; then
-         source="${program}.pl"
-      fi
-      options+=( "-F" "usage-perl" )
-      type="perl"
-   elif [ -e "${directory}/${program}" ] ; then
-      source="${program}"
-      options+=( "-F" "usage-shell" )
-      type="shell"
-   else
-      echo >&2 "ERROR: Cannot find source for manpage ${manpage}!"
-      exit 1
    fi
-   if grep -qE "TEXTDOMAIN|bindtextdomain|gettext" "${directory}/${source}" ; then
-      options+=( "--with-gettext" )
-   fi
+
+   sourcePath="${directory}/${source}"
+   case "${type}" in
+      python)
+         if stripUsageBlock "${sourcePath}" | grep -qE "^[ \t]*(import[ \t]+gettext|from[ \t]+gettext[ \t]+import)\b|\b(bindtextdomain|textdomain)\b" ; then
+            options+=( "--with-gettext" )
+         fi
+         ;;
+      perl)
+         if stripUsageBlock "${sourcePath}" | grep -qE "\b(Locale::gettext|bindtextdomain|textdomain)\b" ; then
+            options+=( "--with-gettext" )
+         fi
+         ;;
+      shell)
+         if stripUsageBlock "${sourcePath}" | grep -qE "\b(TEXTDOMAIN|bindtextdomain|textdomain)\b|gettext\.sh" ; then
+            options+=( "--with-gettext" )
+         fi
+         ;;
+      r)
+         if stripUsageBlock "${sourcePath}" | grep -qE "\b(bindtextdomain|gettext|gettextf)\b" ; then
+            options+=( "--with-gettext" )
+         fi
+         ;;
+      *)
+         if stripUsageBlock "${sourcePath}" | grep -qE "#[ \t]*include[ \t]*<libintl\.h>|\b(bindtextdomain|textdomain|dgettext|gettext)\b" ; then
+            options+=( "--with-gettext" )
+         fi
+         ;;
+   esac
 
    # ====== Run the options extraction script ===============================
    echo "Options: ${options[*]}"
    "${DIRNAME}/options-from-manpage" \
-      "${manpage}" "${options[@]}" -F syntax
+      "${manpage}" -F syntax
+
+   currentUsageFile="${sourcePath}.usage"
+   currentUpdatedFile="${sourcePath}.updated"
+
    "${DIRNAME}/options-from-manpage" \
-      "${manpage}" "${options[@]}" --with-block \
-      >"${directory}/${source}.usage"
+      "${manpage}" "${options[@]}" --with-block-tags \
+      >"${currentUsageFile}"
 
    # ====== Apply update ====================================================
    text-block \
-      -i "${directory}/${source}" \
-      -o "${directory}/${source}.updated" \
-      --replace "${directory}/${source}.usage" \
+      -i "${sourcePath}" \
+      -o "${currentUpdatedFile}" \
+      --replace "${currentUsageFile}" \
       -b 'BEGIN-OF-USAGE-BLOCK' -e 'END-OF-USAGE-BLOCK' \
       --full-tag-lines --include-tags \
       --min-actions 1 --max-actions 1
 
-   if ! diff --color "${directory}/${source}" "${directory}/${source}.updated" ; then
+   diffStatus=0
+   diff "${DIFF_OPTS[@]}" "${sourcePath}" "${currentUpdatedFile}" || diffStatus=$?
+   if [ "${diffStatus}" -gt 1 ] ; then
+      echo >&2 "ERROR: diff failed for ${sourcePath}!"
+      exit 1
+   elif [ "${diffStatus}" -eq 1 ] ; then
       echo -en "\x1b[34m$(date +%FT%H:%M:%S): Apply changes? [yes/no]\x1b[0m "
-      read -er applyChanges
+      if [ -t 0 ] ; then
+         read -er applyChanges || applyChanges="no"
+      else
+         read -r applyChanges || applyChanges="no"
+      fi
       if [ "${applyChanges}" == "yes" ] || [ "${applyChanges}" == "y" ] ; then
-         mv "${directory}/${source}.updated" "${directory}/${source}"
-         if [ "${type}" == "shell" ] || [ "${type}" == "python" ] || [ "${type}" == "perl" ] ; then
-            chmod +x "${directory}/${source}"
+         mv "${currentUpdatedFile}" "${sourcePath}"
+         if [ "${type}" == "shell" ] || [ "${type}" == "python" ] || [ "${type}" == "perl" ] || [ "${type}" == "r" ] ; then
+            chmod +x "${sourcePath}"
+            "${sourcePath}" -h
          else
             make
+            if [ -x "${directory}/${program}" ] ; then
+               "${directory}/${program}" -h
+            elif [ -x "./${program}" ] ; then
+               "./${program}" -h
+            else
+               echo >&2 "WARNING: Compiled binary for ${program} not found in ${directory}/ or ./; skipping -h check."
+            fi
          fi
-         "${directory}/${program}" -h
       fi
-  fi
+   fi
 
+   cleanup
+   currentUsageFile=""
+   currentUpdatedFile=""
 done
