@@ -69,7 +69,7 @@ fi
 if [ ! -e debian/ ] ; then
    DPUT=0
 fi
-if [ ! -e rpm/ ] ; then
+if [ "$(find packaging -mindepth 1 -maxdepth 1 -name "*.spec")" == "" ] ; then
    COPR=0
 fi
 COPR_CLI="$(command -v copr-cli)"
@@ -80,9 +80,9 @@ if [ ${COPR} -ne 0 ] ; then
    fi
 fi
 
-
 # ====== Build Ubuntu/Debian source packages ================================
 if [ ${DPUT} -ne 0 ] ; then
+   # shellcheck disable=SC1091
    . ./packaging.conf
    if [ "${NOT_TARGET_DISTRIBUTIONS}" == "" ] ; then
       echo >&2 "ERROR: Define NOT_TARGET_DISTRIBUTIONS in packaging.conf!"
@@ -140,9 +140,9 @@ fi
 
 # ====== Run COPR ===========================================================
 if [ ${COPR} -ne 0 ] ; then
-   PACKAGE="$(grep "^Name:" rpm/*.spec | head -n1 | sed -e "s/^Name://g" -e "s/[ \t]*//g")"
-   VERSION="$(grep "^Version:" rpm/*.spec | head -n1 | sed -e "s/^Version://g" -e "s/[ \t]*//g")"
-   RELEASE="$(grep "^Release:" rpm/*.spec | head -n1 | sed -e "s/^Release://g" -e "s/[ \t]*//g")"
+   PACKAGE="$(grep "^Name:" packaging/*.spec | head -n1 | sed -e "s/^Name://g" -e "s/[ \t]*//g")"
+   VERSION="$(grep "^Version:" packaging/*.spec | head -n1 | sed -e "s/^Version://g" -e "s/[ \t]*//g")"
+   RELEASE="$(grep "^Release:" packaging/*.spec | head -n1 | sed -e "s/^Release://g" -e "s/[ \t]*//g")"
    SRPM="${HOME}/rpmbuild/SRPMS/${PACKAGE}-${VERSION}-${RELEASE}.src.rpm"
    if [ ! -e "${SRPM}" ] ; then
       echo >&2 "ERROR: ${SRPM} not found!"

@@ -171,7 +171,7 @@ rpmSpecFileName  = None
 rpmPackage       = None
 rpmVersionString = None
 
-rpmSpecFileNames = glob.glob('rpm/*.spec')
+rpmSpecFileNames = glob.glob('packaging/*.spec')
 if len(rpmSpecFileNames) > 0:
    rpmSpecFileName     = rpmSpecFileNames[0]
    rpmVersionPackaging = None
@@ -208,7 +208,7 @@ if len(rpmSpecFileNames) > 0:
 # ====== Read FreeBSD configuration =========================================
 freeBSDMakefileName  : str | None = None
 freeBSDVersionString : str | None = None
-freeBSDMakefileNames : list[str]  = glob.glob('freebsd/*/Makefile')
+freeBSDMakefileNames : list[str]  = glob.glob('packaging/freebsd/Makefile')
 if len(freeBSDMakefileNames) > 0:
    freeBSDMakefileName = freeBSDMakefileNames[0]
    re_freebsd_version = re.compile(r'^(DISTVERSION=[ \t]*)(\d+)\.(\d+)\.(\d+)(.*|)')
