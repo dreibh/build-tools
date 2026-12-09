@@ -60,6 +60,7 @@ VERSION_FILE             : Final[Path]             = Path('version')
 DEBIAN_CHANGELOG_FILE    : Final[Path]             = Path('debian/changelog')
 DEBIAN_CONTROL_FILE      : Final[Path]             = Path('debian/control')
 RPM_SPEC_GLOB            : Final[str]              = 'packaging/*.spec'
+APK_FILE                 : Final[Path]             = Path('packaging/APKBUILD')
 FREEBSD_MAKEFILE         : Final[Path]             = Path('packaging/freebsd/Makefile')
 NETBSD_MAKEFILE          : Final[Path]             = Path('packaging/netbsd/Makefile')
 CHANGELOG_FILE           : Final[Path]             = Path('ChangeLog')
@@ -94,6 +95,19 @@ RE_RPM_VERSION   : Final[re.Pattern[str]] = re.compile(
 )
 RE_RPM_RELEASE   : Final[re.Pattern[str]] = re.compile(r'^(Release:[ \t]*)(\d+)(.*)$')
 RE_RPM_CHANGELOG : Final[re.Pattern[str]] = re.compile(r'^%changelog[ \t]*$')
+
+RE_APK_NAME : Final[re.Pattern[str]] = re.compile(
+   r'^([ \t]*pkgname=)([\'"]?)([a-zA-Z0-9_.+\-]+)(\2[ \t]*)$'
+)
+RE_APK_VERSION : Final[re.Pattern[str]] = re.compile(
+   r'^([ \t]*pkgver=)([\'"]?)(\d+)\.(\d+)\.(\d+)([~+_a-zA-Z.][a-zA-Z0-9._+~-]*)?(\2[ \t]*)$'
+)
+RE_APK_RELEASE : Final[re.Pattern[str]] = re.compile(
+   r'^([ \t]*pkgrel=)([\'"]?)(\d+)(\2[ \t]*)$'
+)
+RE_APK_FUNCTION : Final[re.Pattern[str]] = re.compile(
+   r'^[ \t]*[a-zA-Z_][a-zA-Z0-9_]*[ \t]*\(\)'
+)
 
 RE_FREEBSD_VERSION : Final[re.Pattern[str]] = re.compile(
    r'^([ \t]*DISTVERSION=[ \t]*)(\d+)\.(\d+)\.(\d+)([~+a-zA-Z.][a-zA-Z0-9.+~-]*)?[ \t]*$'
@@ -263,6 +277,15 @@ class DebianTarget:
 
 @dataclass(frozen=True, slots=True)
 class RPMTarget:
+   path    : Path
+   lines   : list[str]
+   package : str
+   version : Version
+   release : str
+
+
+@dataclass(frozen=True, slots=True)
+class APKTarget:
    path    : Path
    lines   : list[str]
    package : str
@@ -474,6 +497,46 @@ def readRpm() -> RPMTarget | None:
 
    return RPMTarget(
       path    = specPath,
+      lines   = lines,
+      package = package,
+      version = version,
+      release = release
+   )
+
+
+# ###### Read Alpine APKBUILD configuration #################################
+def readApk(path : Path = APK_FILE) -> APKTarget | None:
+   if not path.is_file():
+      return None
+
+   lines   : list[str]            = readLines(path)
+   package : str | None           = None
+   version : Version | None       = None
+   release : str | None           = None
+   m       : re.Match[str] | None = None
+   line    : str
+
+   for line in lines:
+      if RE_APK_FUNCTION.match(line) is not None:
+         break
+      if (m := RE_APK_VERSION.match(line)) is not None:
+         version = Version(int(m.group(3)), int(m.group(4)), int(m.group(5)), m.group(6) or '')
+      elif (m := RE_APK_RELEASE.match(line)) is not None:
+         release = m.group(3)
+      elif (m := RE_APK_NAME.match(line)) is not None:
+         package = m.group(3)
+
+   if (package is None) or (version is None) or (release is None):
+      requiredFields : tuple[tuple[str, object], ...] = (
+         ('pkgname', package),
+         ('pkgver',  version),
+         ('pkgrel',  release),
+      )
+      missing : list[str] = [name for name, val in requiredFields if val is None]
+      fail(f'Unable to detect required APKBUILD fields ({", ".join(missing)}) in {path}!')
+
+   return APKTarget(
+      path    = path,
       lines   = lines,
       package = package,
       version = version,
@@ -850,6 +913,34 @@ def stageRpm(
       fail(f'{target.path} update failed! Check Version/Release entries!')
 
 
+# ###### Stage updated Alpine APKBUILD file #################################
+def stageApk(staging : StagingManager, target : APKTarget, newVersion : Version) -> None:
+   updatedVersion : bool                 = False
+   updatedRelease : bool                 = False
+   inFunctions    : bool                 = False
+   m              : re.Match[str] | None = None
+   out            : TextIO
+   line           : str
+
+   with staging.openStaged(target.path) as out:
+      for line in target.lines:
+         if not inFunctions:
+            if RE_APK_FUNCTION.match(line) is not None:
+               inFunctions = True
+            elif (m := RE_APK_VERSION.match(line)) is not None:
+               out.write(f'{m.group(1)}{m.group(2)}{newVersion}{m.group(7)}\n')
+               updatedVersion = True
+               continue
+            elif (m := RE_APK_RELEASE.match(line)) is not None:
+               out.write(f'{m.group(1)}{m.group(2)}1{m.group(4)}\n')
+               updatedRelease = True
+               continue
+         out.write(line)
+
+   if not (updatedVersion and updatedRelease):
+      fail(f'{target.path} update failed! Check pkgver/pkgrel entries!')
+
+
 # ###### Stage updated FreeBSD ports Makefile ###############################
 def stageFreebsd(staging : StagingManager, target : FreeBSDTarget, newVersion : Version) -> None:
    updated : bool                 = False
@@ -910,6 +1001,7 @@ def main() -> int:
    config          : Final[PackagingConfig]          = readPackagingConf()
    debian          : Final[DebianTarget | None]      = readDebian()
    rpm             : Final[RPMTarget | None]         = readRpm()
+   apk             : Final[APKTarget | None]         = readApk()
    freebsd         : Final[FreeBSDTarget | None]     = readFreebsd()
    netbsd          : Final[NetBSDTarget | None]      = readNetbsd()
    cmake           : Final[CMakeTarget | None]       = readCmake()
@@ -941,6 +1033,8 @@ def main() -> int:
       package = debian.package
    if (package is None) and (rpm is not None):
       package = rpm.package
+   if (package is None) and (apk is not None):
+      package = apk.package
    if (package is None) and (netbsd is not None):
       package = netbsd.package
    if package is None:
@@ -968,6 +1062,11 @@ def main() -> int:
       sys.stdout.write(f'Version from RPM spec file:          {rpm.version}   (in {rpm.path})\n')
       if rpm.version != buildVersion:
          warn(f'RPM version ({rpm.version}) does not match build version ({buildVersion})!')
+
+   if apk is not None:
+      sys.stdout.write(f'Version from Alpine APKBUILD file:   {apk.version}   (in {apk.path})\n')
+      if apk.version != buildVersion:
+         warn(f'Alpine APKBUILD version ({apk.version}) does not match build version ({buildVersion})!')
 
    if freebsd is not None:
       sys.stdout.write(f'Version from FreeBSD ports Makefile: {freebsd.version}   (in {freebsd.path})\n')
@@ -1020,6 +1119,7 @@ def main() -> int:
       ((versionFile is not None) and (versionFile.version != newVersion)) or
       ((debian is not None) and (debian.version != newVersion)) or
       ((rpm is not None) and (rpm.version != newVersion)) or
+      ((apk is not None) and (apk.version != newVersion)) or
       ((freebsd is not None) and (freebsd.version != newVersion)) or
       ((netbsd is not None) and (netbsd.version != newVersion))
    )
@@ -1065,6 +1165,9 @@ def main() -> int:
 
       if (rpm is not None) and (versionChanged or (rpm.version != newVersion)):
          stageRpm(staging, rpm, newVersion, config.maintainer)
+
+      if (apk is not None) and (versionChanged or (apk.version != newVersion)):
+         stageApk(staging, apk, newVersion)
 
       if (freebsd is not None) and (versionChanged or (freebsd.version != newVersion)):
          stageFreebsd(staging, freebsd, newVersion)
