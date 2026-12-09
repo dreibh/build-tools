@@ -36,12 +36,12 @@ POUDRIERE_JAIL="151amd64-release"
 POUDRIERE_PORTS="/usr/local/poudriere/ports/default/"
 
 # ====== Get port default ===================================================
-PORTNAME=$(grep "^PORTNAME=" freebsd/*/Makefile | awk '{ print $2 }')
-CATEGORY=$(grep "^CATEGORIES=" freebsd/*/Makefile | awk '{ print $2 }')
+PORTNAME=$(grep "^PORTNAME=" packaging/freebsd/Makefile | awk '{ print $2 }')
+CATEGORY=$(grep "^CATEGORIES=" packaging/freebsd/Makefile | awk '{ print $2 }')
 echo "Processing ${CATEGORY}/${PORTNAME} ..."
 
 # ====== Update =============================================================
-cd freebsd/*
+cd packaging/freebsd
 git pull
 sudo make makesum
 
