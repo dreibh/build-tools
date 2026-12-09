@@ -52,6 +52,9 @@ while [ $# -gt 0 ] ; do
    if [ -e "${directory}/${program}.cc" ] ; then
       source="${program}.cc"
       options+=( "-F" "usage-c++" )
+      if grep -qE "^#include.*<boost/program_options.hpp>" "${directory}/${source}" ; then
+         options+=( "--with-boost" )
+      fi
    elif [ -e "${directory}/${program}.c" ] ; then
       source="${program}.c"
       options+=( "-F" "usage-c" )

@@ -145,6 +145,21 @@ cppUsageHead: Final[tuple[str, ...]]            = (
    "static void usage(const char* program, const int exitCode)",
    "{",
 )
+cppUsageHeadBoost: Final[tuple[str, ...]]       = (
+   "// ###### Usage #############################################################",
+   '#define HEADER(s)    "\\x1b[4m" << (s) << "\\x1b[0m"',
+   '#define CMD(s)       "\\x1b[1m" << (s) << "\\x1b[0m"',
+   '#define OPT(s)       "\\x1b[1m" s "\\x1b[0m"',
+   '#define ARG(s)       "\\x1b[4m" s "\\x1b[0m"',
+   '#define SYN(s)       "\\x1b[1m" s "\\x1b[0m"',
+   '#define PIPE         SYN(" | ")',
+   '#define ENTRY(s)     "\\t" SYN("[") s SYN("]\\n")',
+   "[[ noreturn ]] static void usage(",
+   "   const char*                                        program,",
+   "   const boost::program_options::options_description& commandLineOptions,",
+   "   const int                                          exitCode)",
+   "{",
+)
 cppUsageVariables: Final[tuple[str, ...]]       = (
    '   const std::string manpage(std::string("\\x1b[1m") +',
    "                             std::filesystem::path(program).stem().string() +",
@@ -319,6 +334,7 @@ def usage(exitCode: int = 0) -> None:
       f"{header}Usage:{reset}\n"
       f"{cmd}{program}{reset}\n"
       f"\t{syn}[{reset}{opt}-b{reset} {syn}|{reset} {opt}--with-block-tags{reset}{syn}]{reset}\n"
+      f"\t{syn}[{reset}{opt}-B{reset} {syn}|{reset} {opt}--with-boost{reset}{syn}]{reset}\n"
       f"\t{syn}[{reset}{opt}-F{reset} {arg}format{reset} {syn}|{reset} {opt}--format{reset} {arg}format{reset}{syn}]{reset}\n"
       f"\t{syn}[{reset}{opt}-g{reset} {syn}|{reset} {opt}--with-gettext{reset}{syn}]{reset}\n"
       f"\t{syn}[{reset}{opt}-s{reset} {syn}|{reset} {opt}--sorted{reset}{syn}]{reset}\n"
@@ -992,9 +1008,10 @@ def renderUsageCpp(
    entries: Sequence[Entry],
    firstProgramName: str,
    withGettext: bool = False,
+   withBoost: bool   = False,
 ) -> str:
    """Generate a complete C++ usage() function with std::cerr using C++ macros."""
-   lines: Final[list[str]] = list(cppUsageHead)
+   lines: Final[list[str]] = list(cppUsageHeadBoost if withBoost else cppUsageHead)
    if withGettext:
       lines.extend(cppUsageVariablesGettext)
    else:
@@ -1008,6 +1025,8 @@ def renderUsageCpp(
    infoExpr: Final[str]   = f'"{infoFooterBraced}"'
 
    lines.append(f'   std::cerr << HEADER({headerText}) << "\\n"')
+   if withBoost:
+      lines.append('             << commandLineOptions << "\\n"')
 
    for entry in entries:
       if isinstance(entry, CommandEntry):
@@ -1482,6 +1501,7 @@ def renderOutput(
    withGettext: bool   = False,
    withBlockTags: bool = False,
    isSorted: bool      = False,
+   withBoost: bool     = False,
 ) -> str:
    """Route entries to the requested output formatter and optionally wrap in block tags."""
    fmt: Final[str] = outputFormat.strip().lower()
@@ -1494,7 +1514,12 @@ def renderOutput(
    elif fmt == "usage-c":
       result = renderUsageC(entries, firstProgramName, withGettext = withGettext)
    elif fmt in ("usage-c++", "usage-cpp"):
-      result = renderUsageCpp(entries, firstProgramName, withGettext = withGettext)
+      result = renderUsageCpp(
+         entries,
+         firstProgramName,
+         withGettext = withGettext,
+         withBoost   = withBoost,
+      )
    elif fmt in ("usage-shell", "usage-bash"):
       result = renderUsageShell(entries, firstProgramName, withGettext = withGettext)
    elif fmt in ("usage-python", "usage-py"):
@@ -1542,6 +1567,16 @@ def buildParser() -> argparse.ArgumentParser:
       action  = "store_true",
       default = False,
       help    = "Add begin and end block tag comments around the usage function output."
+   )
+   parser.add_argument(
+      "-B", "--with-boost",
+      dest    = "withBoost",
+      action  = "store_true",
+      default = False,
+      help    = (
+         "Include boost::program_options::options_description commandLineOptions "
+         'parameter and output in "usage-c++" format.'
+      )
    )
    parser.add_argument(
       "-F", "--format",
@@ -1609,6 +1644,7 @@ def main(argv: Sequence[str] | None = None) -> int:
          withGettext      = args.withGettext,
          withBlockTags    = args.withBlockTags,
          isSorted         = args.isSorted,
+         withBoost        = args.withBoost,
       )
       if output:
          print(output)
