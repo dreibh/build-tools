@@ -58,6 +58,16 @@ INSTALL(FILES       options-from-manpage.bash-completion
         DESTINATION ${CMAKE_INSTALL_DATADIR}/bash-completion/completions
         RENAME      options-from-manpage)
 
+CONFIGURE_FILE(shebangfix shebangfix.versioned @ONLY)
+SET_PROPERTY(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES shebangfix.versioned)
+INSTALL(PROGRAMS    ${CMAKE_CURRENT_BINARY_DIR}/shebangfix.versioned
+        DESTINATION ${CMAKE_INSTALL_BINDIR}
+        RENAME      shebangfix)
+INSTALL(FILES       shebangfix.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
+INSTALL(FILES       shebangfix.bash-completion
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/bash-completion/completions
+        RENAME      shebangfix)
+
 
 #############################################################################
 #### CONFIGURATION FILES                                                 ####
