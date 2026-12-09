@@ -61,6 +61,7 @@ DEBIAN_CHANGELOG_FILE    : Final[Path]             = Path('debian/changelog')
 DEBIAN_CONTROL_FILE      : Final[Path]             = Path('debian/control')
 RPM_SPEC_GLOB            : Final[str]              = 'packaging/*.spec'
 FREEBSD_MAKEFILE         : Final[Path]             = Path('packaging/freebsd/Makefile')
+NETBSD_MAKEFILE          : Final[Path]             = Path('packaging/netbsd/Makefile')
 CHANGELOG_FILE           : Final[Path]             = Path('ChangeLog')
 
 ITP_TRACKER_BASE_URL     : Final[str]              = 'https://tracker.debian.org/pkg'
@@ -96,6 +97,10 @@ RE_RPM_CHANGELOG : Final[re.Pattern[str]] = re.compile(r'^%changelog[ \t]*$')
 
 RE_FREEBSD_VERSION : Final[re.Pattern[str]] = re.compile(
    r'^([ \t]*DISTVERSION=[ \t]*)(\d+)\.(\d+)\.(\d+)([~+a-zA-Z.][a-zA-Z0-9.+~-]*)?[ \t]*$'
+)
+
+RE_NETBSD_VERSION : Final[re.Pattern[str]] = re.compile(
+   r'^([ \t]*DISTNAME=[ \t]*)([a-zA-Z0-9_.+\-]+)-(\d+)\.(\d+)\.(\d+)([~+a-zA-Z.][a-zA-Z0-9.+~-]*)?[ \t]*$'
 )
 
 RE_CMAKE_PROJECT : Final[re.Pattern[str]] = re.compile(
@@ -272,6 +277,14 @@ class FreeBSDTarget:
    version : Version
 
 
+@dataclass(frozen=True, slots=True)
+class NetBSDTarget:
+   path    : Path
+   lines   : list[str]
+   package : str
+   version : Version
+
+
 # ====== Staged file transaction and cleanup manager ========================
 class StagingManager:
    _tempFiles     : list[Path]
@@ -305,7 +318,7 @@ class StagingManager:
          try:
             result = subprocess.run(
                ['diff', '--color=always', str(originalPath), str(newPath)],
-               check=False
+               check = False
             )
          except OSError as e:
             fail(f'Diff run failed: {e}')
@@ -488,6 +501,33 @@ def readFreebsd(path : Path = FREEBSD_MAKEFILE) -> FreeBSDTarget | None:
    return FreeBSDTarget(
       path    = path,
       lines   = lines,
+      version = version
+   )
+
+
+# ###### Read NetBSD pkgsrc Makefile configuration ##########################
+def readNetbsd(path : Path = NETBSD_MAKEFILE) -> NetBSDTarget | None:
+   if not path.is_file():
+      return None
+
+   lines   : list[str]            = readLines(path)
+   package : str | None           = None
+   version : Version | None       = None
+   m       : re.Match[str] | None = None
+   line    : str
+
+   for line in lines:
+      if (m := RE_NETBSD_VERSION.match(line)) is not None:
+         package = m.group(2)
+         version = Version(int(m.group(3)), int(m.group(4)), int(m.group(5)), m.group(6) or '')
+
+   if (package is None) or (version is None):
+      fail(f'Unable to detect DISTNAME package and version in {path}!')
+
+   return NetBSDTarget(
+      path    = path,
+      lines   = lines,
+      package = package,
       version = version
    )
 
@@ -829,6 +869,25 @@ def stageFreebsd(staging : StagingManager, target : FreeBSDTarget, newVersion : 
       fail(f'{target.path} update failed! Check DISTVERSION entry!')
 
 
+# ###### Stage updated NetBSD pkgsrc Makefile ###############################
+def stageNetbsd(staging : StagingManager, target : NetBSDTarget, newVersion : Version) -> None:
+   updated : bool                 = False
+   m       : re.Match[str] | None = None
+   out     : TextIO
+   line    : str
+
+   with staging.openStaged(target.path) as out:
+      for line in target.lines:
+         if (m := RE_NETBSD_VERSION.match(line)) is not None:
+            out.write(f'{m.group(1)}{m.group(2)}-{newVersion}\n')
+            updated = True
+         else:
+            out.write(line)
+
+   if not updated:
+      fail(f'{target.path} update failed! Check DISTNAME entry!')
+
+
 # ###### Prompt user for yes/no confirmation ################################
 def promptYesNo(question : str) -> bool:
    answer : str
@@ -852,6 +911,7 @@ def main() -> int:
    debian          : Final[DebianTarget | None]      = readDebian()
    rpm             : Final[RPMTarget | None]         = readRpm()
    freebsd         : Final[FreeBSDTarget | None]     = readFreebsd()
+   netbsd          : Final[NetBSDTarget | None]      = readNetbsd()
    cmake           : Final[CMakeTarget | None]       = readCmake()
    autoconfTargets : Final[list[AutoconfTarget]]     = readAutoconf()
    versionFile     : Final[VersionFileTarget | None] = readVersionFile()
@@ -881,6 +941,8 @@ def main() -> int:
       package = debian.package
    if (package is None) and (rpm is not None):
       package = rpm.package
+   if (package is None) and (netbsd is not None):
+      package = netbsd.package
    if package is None:
       fail('Unable to find package name!')
 
@@ -911,6 +973,11 @@ def main() -> int:
       sys.stdout.write(f'Version from FreeBSD ports Makefile: {freebsd.version}   (in {freebsd.path})\n')
       if freebsd.version != buildVersion:
          warn(f'FreeBSD ports version ({freebsd.version}) does not match build version ({buildVersion})!')
+
+   if netbsd is not None:
+      sys.stdout.write(f'Version from NetBSD pkgsrc Makefile: {netbsd.version}   (in {netbsd.path})\n')
+      if netbsd.version != buildVersion:
+         warn(f'NetBSD pkgsrc version ({netbsd.version}) does not match build version ({buildVersion})!')
 
    # ------ Parse CLI bump options ------------------------------------------
    newVersion      : Version    = buildVersion.copy()
@@ -953,7 +1020,8 @@ def main() -> int:
       ((versionFile is not None) and (versionFile.version != newVersion)) or
       ((debian is not None) and (debian.version != newVersion)) or
       ((rpm is not None) and (rpm.version != newVersion)) or
-      ((freebsd is not None) and (freebsd.version != newVersion))
+      ((freebsd is not None) and (freebsd.version != newVersion)) or
+      ((netbsd is not None) and (netbsd.version != newVersion))
    )
 
    if (len(sys.argv) <= 1) or not (versionChanged or distributionChanged or hasOutOfSyncFile):
@@ -1000,6 +1068,9 @@ def main() -> int:
 
       if (freebsd is not None) and (versionChanged or (freebsd.version != newVersion)):
          stageFreebsd(staging, freebsd, newVersion)
+
+      if (netbsd is not None) and (versionChanged or (netbsd.version != newVersion)):
+         stageNetbsd(staging, netbsd, newVersion)
 
       staging.showDiffs()
 
