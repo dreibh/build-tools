@@ -1,12 +1,10 @@
 Source: td-build-tools
 Section: utils
-Priority: optional
 Maintainer: Thomas Dreibholz <thomas.dreibholz@gmail.com>
 Homepage: https://www.nntb.no/~dreibh/build-tools/
 Build-Depends: cmake,
                debhelper-compat (= 13)
 Standards-Version: 4.7.4
-Rules-Requires-Root: no
 
 Package: td-build-tool
 Architecture: all
