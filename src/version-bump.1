@@ -45,11 +45,11 @@
 .br
 .Op Fl p | Fl \-patch
 .br
-.Op Fl e | Fl \-extra | Fl \-extra Ns = Ns Ar label
+.Op Fl e | Fl \-extra | Fl e Ar label | Fl \-extra Ar label
 .br
 .Op Fl r | Fl \-release
 .br
-.Op Fl \-distribution Ns = Ns Ar distribution
+.Op Fl \-distribution Ar distribution
 .Nm version\-bump
 .Op Fl h | Fl \-help
 .Nm version\-bump
@@ -119,10 +119,6 @@ tag named
 Command\-line options are processed sequentially from left to right,
 allowing options to be combined in a single invocation:
 .Bl -tag -width indent
-.It Fl h | Fl \-help
-Prints command\-line usage information and exits.
-.It Fl v | Fl \-version
-Prints the program version and exits.
 .It Fl M | Fl \-major
 Increments the major version number, resets the minor and patch numbers to
 .Ql 0 ,
@@ -135,7 +131,7 @@ and clears any extra version suffix.
 Increments the patch version number when no extra version suffix is active;
 if an extra pre\-release suffix is currently set, clears the suffix to
 finalize that patch version.
-.It Fl e | Fl \-extra | Fl \-extra Ns = Ns Ar label
+.It Fl e | Fl \-extra | Fl e Ar label | Fl \-extra Ar label
 Sets or increments an extra (pre\-release or build) version suffix:
 .Bl -bullet -compact
 .It
@@ -150,7 +146,12 @@ to
 .Ql \(tialpha1.1 ) .
 .It
 With
-.Ar label ,
+.Ar label
+(specified via
+.Fl e Ar label ,
+.Fl \-extra Ar label ,
+or
+.Fl \-extra Ns = Ns Ar label ) ,
 sets the extra suffix to
 .Ar label ,
 automatically prepending
@@ -170,7 +171,7 @@ does not end with a digit.
 .It Fl r | Fl \-release
 Strips any extra version suffix to produce a finalized release version
 without incrementing major, minor, or patch numbers.
-.It Fl \-distribution Ns = Ns Ar distribution
+.It Fl \-distribution Ar distribution
 Replaces the target Debian/Ubuntu distribution codename in
 .Pa debian/changelog
 (for example,
@@ -179,11 +180,15 @@ Replaces the target Debian/Ubuntu distribution codename in
 or
 .Ql noble ) .
 Both
-.Fl \-distribution Ns = Ns Ar distribution
-and
 .Fl \-distribution Ar distribution
+and
+.Fl \-distribution Ns = Ns Ar distribution
 are accepted, and the option can be combined with version\-bump options or
 used standalone.
+.It Fl h | Fl \-help
+Prints command\-line usage information and exits.
+.It Fl v | Fl \-version
+Prints the program version and exits.
 .El
 .\" ###### Files ############################################################
 .Sh FILES
@@ -262,7 +267,7 @@ Start a default pre\-release suffix (for example,
 .Ql 3.0.1\(tialpha1.0 ) ,
 or increment the trailing number of an existing extra suffix (for example,
 .Ql 3.0.1\(tialpha1.1 ) .
-.It Nm version\-bump Fl M Fl \-extra Ns = Ns Cm rc1
+.It Nm version\-bump Fl M Fl \-extra Cm rc1
 Increment the major version and attach a release\-candidate suffix (for
 example, from
 .Ql 3.0.1
@@ -273,7 +278,7 @@ Finalize a pre\-release version into a release (for example, from
 .Ql 4.0.0\(tirc1
 to
 .Ql 4.0.0 ) .
-.It Nm version\-bump Fl \-distribution Ns = Ns Cm experimental
+.It Nm version\-bump Fl \-distribution Cm experimental
 Update the Debian/Ubuntu target distribution in
 .Pa debian/changelog
 to

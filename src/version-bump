@@ -30,6 +30,7 @@
 
 import getopt
 import locale
+import os
 import re
 import signal
 import subprocess
@@ -174,8 +175,9 @@ RE_VERSION_FILE : Final[re.Pattern[str]] = re.compile(
    r'^(\S+)[ \t]+(\d+)\.(\d+)\.(\d+)([~+][a-zA-Z0-9.+~]*)?[ \t]*$'
 )
 
-RE_TRAILING_DIGIT  : Final[re.Pattern[str]] = re.compile(r'\d$')
-RE_EXTRA_INCREMENT : Final[re.Pattern[str]] = re.compile(r'^(.*[^\d])(\d+)$')
+RE_TRAILING_DIGIT      : Final[re.Pattern[str]] = re.compile(r'\d$')
+RE_EXTRA_INCREMENT     : Final[re.Pattern[str]] = re.compile(r'^(.*[^\d])(\d+)$')
+RE_SHORT_EXTRA_CLUSTER : Final[re.Pattern[str]] = re.compile(r'^-([hvMmpr]*)e$')
 
 
 # ###### Print error message and exit #######################################
@@ -196,36 +198,36 @@ def version() -> Never:
 
 
 # ------ BEGIN-OF-USAGE-BLOCK ------
-# ###### Usage ##############################################################
-def usage(program : str, exitCode : int) -> Never:
-   header     : Final[str] = '\x1b[4m'
-   cmd        : Final[str] = '\x1b[1m'
-   opt        : Final[str] = '\x1b[1m'
-   arg        : Final[str] = '\x1b[4m'
-   syn        : Final[str] = '\x1b[1m'
-   reset      : Final[str] = '\x1b[0m'
-   progname   : Final[str] = Path(program).stem
-   manpage    : Final[str] = f'{cmd}{progname}{reset}'
-   homepage   : Final[str] = '[\x1b[1m\x1b]8;;@PROJECT_HOMEPAGE_URL@\a@PROJECT_HOMEPAGE_URL@\x1b]8;;\a\x1b[0m]'
-   repository : Final[str] = '[\x1b[1m\x1b]8;;@PROJECT_SOURCE_URL@\a@PROJECT_SOURCE_URL@\x1b]8;;\a\x1b[0m]'
-   sys.stderr.write(
-      f'{header}Usage:{reset}\n'
-      f'{cmd}{program}{reset}\n'
-      f'\t{syn}[{reset}{opt}-M{reset} {syn}|{reset} {opt}--major{reset}{syn}]{reset}\n'
-      f'\t{syn}[{reset}{opt}-m{reset} {syn}|{reset} {opt}--minor{reset}{syn}]{reset}\n'
-      f'\t{syn}[{reset}{opt}-p{reset} {syn}|{reset} {opt}--patch{reset}{syn}]{reset}\n'
-      f'\t{syn}[{reset}{opt}-e{reset} {syn}|{reset} {opt}--extra{reset} {syn}|{reset} {opt}--extra={reset}{arg}label{reset}{syn}]{reset}\n'
-      f'\t{syn}[{reset}{opt}-r{reset} {syn}|{reset} {opt}--release{reset}{syn}]{reset}\n'
-      f'\t{syn}[{reset}{opt}--distribution{reset} {arg}distribution{reset}{syn}]{reset}\n'
-      f'{cmd}{program}{reset}\n'
-      f'\t{syn}[{reset}{opt}-h{reset} {syn}|{reset} {opt}--help{reset}{syn}]{reset}\n'
-      f'{cmd}{program}{reset}\n'
-      f'\t{syn}[{reset}{opt}-v{reset} {syn}|{reset} {opt}--version{reset}{syn}]{reset}\n'
-      '\n'
-      f'For further information, see the man page for {manpage}, '
-      f'read the documentation at {homepage}, '
-      f'examine the source code at {repository}, '
-      'or consult your favourite LLM.\n'
+def usage(exitCode : int = 0) -> None:
+   header : Final[str] = "\x1b[4m"
+   cmd    : Final[str] = "\x1b[1m"
+   opt    : Final[str] = "\x1b[1m"
+   arg    : Final[str] = "\x1b[4m"
+   syn    : Final[str] = "\x1b[1m"
+   reset  : Final[str] = "\x1b[0m"
+
+   out : Final[TextIO] = sys.stderr if exitCode != 0 else sys.stdout
+   program : Final[str] = os.path.basename(sys.argv[0])
+
+   manpage : Final[str] = f"\x1b[1m{os.path.splitext(program)[0]}\x1b[0m"
+   homepage : Final[str] = "[\x1b[1m\x1b]8;;@PROJECT_HOMEPAGE_URL@\a@PROJECT_HOMEPAGE_URL@\a\x1b]8;;\a\x1b[0m]"
+   repository : Final[str] = "[\x1b[1m\x1b]8;;@PROJECT_SOURCE_URL@\a@PROJECT_SOURCE_URL@\a\x1b]8;;\a\x1b[0m]"
+
+   out.write(
+      f"{header}Usage:{reset}\n"
+      f"{cmd}{program}{reset}\n"
+      f"\t{syn}[{reset}{opt}-M{reset} {syn}|{reset} {opt}--major{reset}{syn}]{reset}\n"
+      f"\t{syn}[{reset}{opt}-m{reset} {syn}|{reset} {opt}--minor{reset}{syn}]{reset}\n"
+      f"\t{syn}[{reset}{opt}-p{reset} {syn}|{reset} {opt}--patch{reset}{syn}]{reset}\n"
+      f"\t{syn}[{reset}{opt}-e{reset} {syn}|{reset} {opt}--extra{reset} {syn}|{reset} {opt}-e{reset} {arg}label{reset} {syn}|{reset} {opt}--extra{reset} {arg}label{reset}{syn}]{reset}\n"
+      f"\t{syn}[{reset}{opt}-r{reset} {syn}|{reset} {opt}--release{reset}{syn}]{reset}\n"
+      f"\t{syn}[{reset}{opt}--distribution{reset} {arg}distribution{reset}{syn}]{reset}\n"
+      f"{cmd}{program}{reset}\n"
+      f"\t{syn}[{reset}{opt}-h{reset} {syn}|{reset} {opt}--help{reset}{syn}]{reset}\n"
+      f"{cmd}{program}{reset}\n"
+      f"\t{syn}[{reset}{opt}-v{reset} {syn}|{reset} {opt}--version{reset}{syn}]{reset}\n"
+      f"\n"
+      f"{'For further information, see the man page for {0}, read the documentation at {1}, examine the source code at {2}, or consult your favourite LLM.'.format(manpage, homepage, repository)}\n"
    )
    sys.exit(exitCode)
 # ------ END-OF-USAGE-BLOCK ------
@@ -403,7 +405,7 @@ class StagingManager:
       pair    : tuple[Path, Path] = (originalPath, newPath)
       if pair not in self._stagedUpdates:
          self._stagedUpdates.append(pair)
-      return newPath.open('w', encoding='utf-8')
+      return newPath.open('w', encoding = 'utf-8')
 
    # ###### Show differences for all staged files ###########################
    def showDiffs(self) -> None:
@@ -1143,21 +1145,60 @@ def promptYesNo(question : str) -> bool:
 
 # ###### Parse command-line arguments via GNU getopt ########################
 def parseArguments(argv : list[str]) -> list[tuple[str, str]]:
-   # Python's getopt module lacks GNU '::' optional-argument syntax; rewrite
-   # standalone '--extra' before '--' to '--extra=' while '-e' takes no arg.
-   normalizedArgs  : list[str] = []
-   afterDoubleDash : bool      = False
-   rawArg          : str
-   for rawArg in argv[1:]:
+   # Allow optional label arguments in both '--extra=label' and space-separated
+   # '--extra label' / '-e label' forms while still supporting bare '-e' and
+   # '--extra' when followed by another option or end of arguments.
+   args            : Final[list[str]]   = argv[1:]
+   normalizedArgs  : list[str]          = []
+   afterDoubleDash : bool               = False
+   idx             : int                = 0
+   mCluster        : re.Match[str] | None
+
+   while idx < len(args):
+      rawArg : str = args[idx]
       if afterDoubleDash:
          normalizedArgs.append(rawArg)
+         idx += 1
       elif rawArg == '--':
          afterDoubleDash = True
          normalizedArgs.append(rawArg)
+         idx += 1
+      elif rawArg == '--distribution':
+         normalizedArgs.append(rawArg)
+         if (idx + 1) < len(args):
+            normalizedArgs.append(args[idx + 1])
+            idx += 2
+         else:
+            idx += 1
+      elif rawArg == '--extra=':
+         sys.stderr.write('ERROR: Empty label specified for --extra=!\n')
+         usage(1)
       elif rawArg == '--extra':
-         normalizedArgs.append('--extra=')
+         if ((idx + 1) < len(args)) and (not args[idx + 1].startswith('-')):
+            if args[idx + 1] == '':
+               sys.stderr.write('ERROR: Empty label specified for --extra!\n')
+               usage(1)
+            normalizedArgs.append(f'--extra={args[idx + 1]}')
+            idx += 2
+         else:
+            normalizedArgs.append('--extra=')
+            idx += 1
+      elif (mCluster := RE_SHORT_EXTRA_CLUSTER.match(rawArg)) is not None:
+         prefixFlags : str = mCluster.group(1)
+         if ((idx + 1) < len(args)) and (not args[idx + 1].startswith('-')):
+            if args[idx + 1] == '':
+               sys.stderr.write('ERROR: Empty label specified for -e!\n')
+               usage(1)
+            if prefixFlags:
+               normalizedArgs.append(f'-{prefixFlags}')
+            normalizedArgs.append(f'--extra={args[idx + 1]}')
+            idx += 2
+         else:
+            normalizedArgs.append(rawArg)
+            idx += 1
       else:
          normalizedArgs.append(rawArg)
+         idx += 1
 
    options       : list[tuple[str, str]]
    remainingArgs : list[str]
@@ -1165,7 +1206,7 @@ def parseArguments(argv : list[str]) -> list[tuple[str, str]]:
       options, remainingArgs = getopt.gnu_getopt(normalizedArgs, SHORT_OPTIONS, LONG_OPTIONS)
    except getopt.GetoptError as e:
       sys.stderr.write(f'ERROR: {e}!\n')
-      usage(argv[0], 1)
+      usage(1)
 
    actions : list[tuple[str, str]] = []
    opt     : str
@@ -1173,7 +1214,7 @@ def parseArguments(argv : list[str]) -> list[tuple[str, str]]:
    for opt, optArg in options:
       match opt:
          case '-h' | '--help':
-            usage(argv[0], 0)
+            usage(0)
          case '-v' | '--version':
             version()
          case '-M' | '--major':
@@ -1188,12 +1229,13 @@ def parseArguments(argv : list[str]) -> list[tuple[str, str]]:
             actions.append(('release', ''))
          case '--distribution':
             if not optArg:
-               fail('Empty distribution specified for --distribution!')
+               sys.stderr.write('ERROR: Empty distribution specified for --distribution!\n')
+               usage(1)
             actions.append(('distribution', optArg))
 
    if len(remainingArgs) > 0:
       sys.stderr.write(f'ERROR: Unexpected argument {remainingArgs[0]}!\n')
-      usage(argv[0], 1)
+      usage(1)
 
    return actions
 

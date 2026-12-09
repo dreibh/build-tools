@@ -30,20 +30,44 @@
 # Contact: thomas.dreibholz@gmail.com
 
 
+# ###### Return known Debian/Ubuntu distribution names ######################
+_version_bump_distributions()
+{
+   local dists="unstable experimental testing stable"
+   local debianDists=""
+   local ubuntuDists=""
+
+   if command -v debian-distro-info >/dev/null 2>&1 ; then
+      debianDists="$(debian-distro-info --supported 2>/dev/null || true)"
+      dists="${dists} ${debianDists}"
+   else
+      dists="${dists} sid forky trixie bookworm"
+   fi
+
+   if command -v ubuntu-distro-info >/dev/null 2>&1 ; then
+      ubuntuDists="$(ubuntu-distro-info --supported 2>/dev/null || true)"
+      dists="${dists} ${ubuntuDists}"
+   else
+      dists="${dists} resolute noble jammy"
+   fi
+
+   printf '%s\n' "${dists}"
+}
+
+
 # ###### Bash completion for version-bump ###################################
 _version_bump()
 {
    # Based on: https://www.benningtons.net/index.php/bash-completion/
    local cur prev words cword
-   if type -t _comp_initialize >/dev/null; then
+   if type -t _comp_initialize >/dev/null ; then
       _comp_initialize -n = || return
-   elif type -t _init_completion >/dev/null; then
+   elif type -t _init_completion >/dev/null ; then
       _init_completion -n = || return
    else
       # Manual initialization for older bash completion versions:
       COMPREPLY=()
       cur="${COMP_WORDS[COMP_CWORD]}"
-      # shellcheck disable=SC2034
       prev="${COMP_WORDS[COMP_CWORD-1]}"
       # shellcheck disable=SC2034,SC2124
       words="${COMP_WORDS[@]}"
@@ -51,27 +75,62 @@ _version_bump()
       cword="${COMP_CWORD}"
    fi
 
-   # ====== Parameters ======================================================
-#   if [ "${cword}" -le 1 ] ; then
-#   fi
-
-
    # ====== All options =====================================================
    local opts="
+-h
+--help
+-v
+--version
 -M
 --major
 -m
 --minor
 -p
 --patch
--p
+-e
 --extra
---extra=
 -r
 --release
--distribution
+--distribution
 "
-   mapfile -t COMPREPLY < <(compgen -W "${opts}" -- "${cur}" )
+
+   # ====== Option arguments ================================================
+   local val dists extraLabels="alpha1 beta1 rc1"
+   case "${cur}" in
+      --distribution=*)
+         val="${cur#*=}"
+         dists="$(_version_bump_distributions)"
+         if [[ "${COMP_WORDBREAKS}" == *=* ]] ; then
+            mapfile -t COMPREPLY < <(compgen -W "${dists}" -- "${val}" | sort -u)
+         else
+            mapfile -t COMPREPLY < <(compgen -P "--distribution=" -W "${dists}" -- "${val}" | sort -u)
+         fi
+         return 0
+         ;;
+      --extra=*)
+         val="${cur#*=}"
+         if [[ "${COMP_WORDBREAKS}" == *=* ]] ; then
+            mapfile -t COMPREPLY < <(compgen -W "${extraLabels}" -- "${val}")
+         else
+            mapfile -t COMPREPLY < <(compgen -P "--extra=" -W "${extraLabels}" -- "${val}")
+         fi
+         return 0
+         ;;
+   esac
+
+   case "${prev}" in
+      --distribution)
+         dists="$(_version_bump_distributions)"
+         mapfile -t COMPREPLY < <(compgen -W "${dists}" -- "${cur}" | sort -u)
+         return 0
+         ;;
+      -e | --extra)
+         mapfile -t COMPREPLY < <(compgen -W "${extraLabels} ${opts}" -- "${cur}")
+         return 0
+         ;;
+   esac
+
+   mapfile -t COMPREPLY < <(compgen -W "${opts}" -- "${cur}")
 
    return 0
 }
