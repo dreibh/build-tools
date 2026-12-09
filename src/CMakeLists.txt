@@ -10,7 +10,7 @@
 # ===========================================================================
 #
 # Build-Tools
-# Copyright (C) 2017-2026 by Thomas Dreibholz
+# Copyright (C) 2017-2027 by Thomas Dreibholz
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -38,11 +38,25 @@ INSTALL(FILES       build-tool.bash-completion
         DESTINATION ${CMAKE_INSTALL_DATADIR}/bash-completion/completions
         RENAME      build-tool)
 
-INSTALL(PROGRAMS version-bump DESTINATION ${CMAKE_INSTALL_BINDIR})
-INSTALL(FILES version-bump.1  DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
+CONFIGURE_FILE(version-bump version-bump.versioned @ONLY)
+SET_PROPERTY(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES version-bump.versioned)
+INSTALL(PROGRAMS    ${CMAKE_CURRENT_BINARY_DIR}/version-bump.versioned
+        DESTINATION ${CMAKE_INSTALL_BINDIR}
+        RENAME      version-bump)
+INSTALL(FILES       version-bump.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
 INSTALL(FILES       version-bump.bash-completion
         DESTINATION ${CMAKE_INSTALL_DATADIR}/bash-completion/completions
         RENAME      version-bump)
+
+CONFIGURE_FILE(options-from-manpage options-from-manpage.versioned @ONLY)
+SET_PROPERTY(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES options-from-manpage.versioned)
+INSTALL(PROGRAMS    ${CMAKE_CURRENT_BINARY_DIR}/options-from-manpage.versioned
+        DESTINATION ${CMAKE_INSTALL_BINDIR}
+        RENAME      options-from-manpage)
+INSTALL(FILES       options-from-manpage.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
+INSTALL(FILES       options-from-manpage.bash-completion
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/bash-completion/completions
+        RENAME      options-from-manpage)
 
 
 #############################################################################
