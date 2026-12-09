@@ -198,20 +198,18 @@ def version() -> Never:
 
 
 # ------ BEGIN-OF-USAGE-BLOCK ------
-def usage(exitCode : int = 0) -> None:
-   header : Final[str] = "\x1b[4m"
-   cmd    : Final[str] = "\x1b[1m"
-   opt    : Final[str] = "\x1b[1m"
-   arg    : Final[str] = "\x1b[4m"
-   syn    : Final[str] = "\x1b[1m"
-   reset  : Final[str] = "\x1b[0m"
-
-   out : Final[TextIO] = sys.stderr if exitCode != 0 else sys.stdout
-   program : Final[str] = os.path.basename(sys.argv[0])
-
-   manpage : Final[str] = f"\x1b[1m{os.path.splitext(program)[0]}\x1b[0m"
-   homepage : Final[str] = "[\x1b[1m\x1b]8;;@PROJECT_HOMEPAGE_URL@\a@PROJECT_HOMEPAGE_URL@\a\x1b]8;;\a\x1b[0m]"
-   repository : Final[str] = "[\x1b[1m\x1b]8;;@PROJECT_SOURCE_URL@\a@PROJECT_SOURCE_URL@\a\x1b]8;;\a\x1b[0m]"
+# ###### Usage ##############################################################
+def usage(program : str, exitCode : int = 0) -> None:
+   header     : Final[str]    = "\x1b[4m"
+   cmd        : Final[str]    = "\x1b[1m"
+   opt        : Final[str]    = "\x1b[1m"
+   arg        : Final[str]    = "\x1b[4m"
+   syn        : Final[str]    = "\x1b[1m"
+   reset      : Final[str]    = "\x1b[0m"
+   out        : Final[TextIO] = sys.stderr if exitCode != 0 else sys.stdout
+   manpage    : Final[str]    = f"\x1b[1m{os.path.splitext(os.path.basename(program))[0]}\x1b[0m"
+   homepage   : Final[str]    = "[\x1b[1m\x1b]8;;@PROJECT_HOMEPAGE_URL@\a@PROJECT_HOMEPAGE_URL@\a\x1b]8;;\a\x1b[0m]"
+   repository : Final[str]    = "[\x1b[1m\x1b]8;;@PROJECT_SOURCE_URL@\a@PROJECT_SOURCE_URL@\a\x1b]8;;\a\x1b[0m]"
 
    out.write(
       f"{header}Usage:{reset}\n"
@@ -1172,12 +1170,12 @@ def parseArguments(argv : list[str]) -> list[tuple[str, str]]:
             idx += 1
       elif rawArg == '--extra=':
          sys.stderr.write('ERROR: Empty label specified for --extra=!\n')
-         usage(1)
+         usage(sys.argv[0], 1)
       elif rawArg == '--extra':
          if ((idx + 1) < len(args)) and (not args[idx + 1].startswith('-')):
             if args[idx + 1] == '':
                sys.stderr.write('ERROR: Empty label specified for --extra!\n')
-               usage(1)
+               usage(sys.argv[0], 1)
             normalizedArgs.append(f'--extra={args[idx + 1]}')
             idx += 2
          else:
@@ -1188,7 +1186,7 @@ def parseArguments(argv : list[str]) -> list[tuple[str, str]]:
          if ((idx + 1) < len(args)) and (not args[idx + 1].startswith('-')):
             if args[idx + 1] == '':
                sys.stderr.write('ERROR: Empty label specified for -e!\n')
-               usage(1)
+               usage(sys.argv[0], 1)
             if prefixFlags:
                normalizedArgs.append(f'-{prefixFlags}')
             normalizedArgs.append(f'--extra={args[idx + 1]}')
@@ -1206,7 +1204,7 @@ def parseArguments(argv : list[str]) -> list[tuple[str, str]]:
       options, remainingArgs = getopt.gnu_getopt(normalizedArgs, SHORT_OPTIONS, LONG_OPTIONS)
    except getopt.GetoptError as e:
       sys.stderr.write(f'ERROR: {e}!\n')
-      usage(1)
+      usage(sys.argv[0], 1)
 
    actions : list[tuple[str, str]] = []
    opt     : str
@@ -1214,7 +1212,7 @@ def parseArguments(argv : list[str]) -> list[tuple[str, str]]:
    for opt, optArg in options:
       match opt:
          case '-h' | '--help':
-            usage(0)
+            usage(sys.argv[0], 0)
          case '-v' | '--version':
             version()
          case '-M' | '--major':
@@ -1230,12 +1228,12 @@ def parseArguments(argv : list[str]) -> list[tuple[str, str]]:
          case '--distribution':
             if not optArg:
                sys.stderr.write('ERROR: Empty distribution specified for --distribution!\n')
-               usage(1)
+               usage(sys.argv[0], 1)
             actions.append(('distribution', optArg))
 
    if len(remainingArgs) > 0:
       sys.stderr.write(f'ERROR: Unexpected argument {remainingArgs[0]}!\n')
-      usage(1)
+      usage(sys.argv[0], 1)
 
    return actions
 

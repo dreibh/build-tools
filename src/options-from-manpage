@@ -297,9 +297,8 @@ rInfoTranslatorsComment: Final[tuple[str, ...]] = (
 )
 
 
-# ###### Self-contained Usage function for options-from-manpage ############
+# ###### Usage ##############################################################
 def usage(program : str, exitCode : int = 0) -> None:
-   """Display program syntax and command-line options, then exit."""
    header     : Final[str]    = "\x1b[4m"
    cmd        : Final[str]    = "\x1b[1m"
    opt        : Final[str]    = "\x1b[1m"
@@ -308,18 +307,8 @@ def usage(program : str, exitCode : int = 0) -> None:
    reset      : Final[str]    = "\x1b[0m"
    out        : Final[TextIO] = sys.stderr if exitCode != 0 else sys.stdout
    manpage    : Final[str]    = f"\x1b[1m{os.path.splitext(os.path.basename(program))[0]}\x1b[0m"
-   homepage   : Final[str]    = (
-      "[\x1b[1m\x1b]8;;"
-      "https://www.nntb.no/~dreibh/build-tools/"
-      "\ahttps://www.nntb.no/~dreibh/build-tools/\a"
-      "\x1b]8;;\a\x1b[0m]"
-   )
-   repository : Final[str]    = (
-      "[\x1b[1m\x1b]8;;"
-      "https://github.com/dreibh/build-tools"
-      "\ahttps://github.com/dreibh/build-tools\a"
-      "\x1b]8;;\a\x1b[0m]"
-   )
+   homepage   : Final[str]    = "[\x1b[1m\x1b]8;;@PROJECT_HOMEPAGE_URL@\a@PROJECT_HOMEPAGE_URL@\a\x1b]8;;\a\x1b[0m]"
+   repository : Final[str]    = "[\x1b[1m\x1b]8;;@PROJECT_SOURCE_URL@\a@PROJECT_SOURCE_URL@\a\x1b]8;;\a\x1b[0m]"
 
    out.write(
       f"{header}Usage:{reset}\n"
@@ -333,7 +322,7 @@ def usage(program : str, exitCode : int = 0) -> None:
       f"{cmd}{program}{reset}\n"
       f"\t{syn}[{reset}{opt}-h{reset} {syn}|{reset} {opt}--help{reset}{syn}]{reset}\n"
       f"\n"
-      f"{infoFooterBraced.format(manpage, homepage, repository)}\n"
+      f"{'For further information, see the man page for {0}, read the documentation at {1}, examine the source code at {2}, or consult your favourite LLM.'.format(manpage, homepage, repository)}\n"
    )
    sys.exit(exitCode)
 
