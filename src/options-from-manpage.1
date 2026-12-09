@@ -28,7 +28,7 @@
 .\" Contact: thomas.dreibholz@gmail.com
 .\"
 .\" ###### Setup ############################################################
-.Dd November 6, 2026
+.Dd December 9, 2026
 .Dt OPTIONS-FROM-MANPAGE 1
 .Os
 .\" ###### Name #############################################################
@@ -39,6 +39,8 @@
 .Sh SYNOPSIS
 .Nm options-from-manpage
 .Op Fl b | Fl -with-block-tags
+.br
+.Op Fl B | Fl -with-boost
 .br
 .Op Fl F Ar format | Fl -format Ar format
 .br
@@ -60,6 +62,7 @@ manual page and extracts program invocations, command-line arguments, and option
 The extracted entries can be rendered as plain syntax listings, switch lists for
 completion scripts, or complete, executable usage functions in C, C++, POSIX Shell,
 Python, Perl, and GNU R.
+.\" ###### Options ##########################################################
 .Sh OPTIONS
 The following options are supported:
 .Bl -tag -width 4n
@@ -73,6 +76,24 @@ Comments use
 for C and C++, and
 .Sy #
 for Shell, Python, Perl, and R.
+.It Fl B , Fl -with-boost
+Enable
+.Sy Boost.Program_options
+support when generating
+.Sy usage-c++
+output.
+Adds a
+.Fa "const boost::program_options::options_description& commandLineOptions"
+parameter to the generated C++
+.Fn usage
+function and streams
+.Fa commandLineOptions
+to
+.Dv std::cerr
+immediately below the
+.Dq Usage:
+header.
+Has no effect on other output formats.
 .It Fl F Ar format , Fl -format Ar format
 Specify the output format.
 The default format is
@@ -123,17 +144,31 @@ Generate a C++ usage function
 .Fn usage
 using
 .Dv std::cerr
-and
-.Fn formatText .
+with
+.Fn std::format
+(or
+.Fn formatText
+when
+.Fl g
+is specified), optionally including
+.Sy Boost.Program_options
+output when
+.Fl B
+is enabled.
 .It Sy usage-shell
 Generate a POSIX/Bash shell function
 .Fn usage
 using an interpolated here-document to standard error.
 .It Sy usage-python
 Generate a Python function
-.Fn usage
+.Fn usage "program : str, exitCode : int = 0"
 using f-strings writing to
-.Dv sys.stderr .
+.Dv sys.stdout
+when
+.Fa exitCode
+is 0 and
+.Dv sys.stderr
+otherwise.
 .It Sy usage-perl
 Generate a Perl subroutine
 .Fn usage
@@ -163,6 +198,14 @@ Extract syntax listings from an mdoc manpage:
 Generate a C++ usage function with gettext support and delimiter tags:
 .Pp
 .Dl $ options-from-manpage -b -g -F usage-c++ subnetcalc.1
+.Pp
+Generate a C++ usage function with Boost.Program_options support and delimiter tags:
+.Pp
+.Dl $ options-from-manpage -b -B -F usage-c++ dynmhs.1
+.Pp
+Generate a Python usage function with delimiter tags:
+.Pp
+.Dl $ options-from-manpage -b -F usage-python version-bump.1
 .Pp
 Generate a GNU R usage function:
 .Pp

@@ -223,33 +223,26 @@ shellInfoTranslatorsComment: Final[tuple[str, ...]] = (
 
 # ###### Python usage function definitions ##################################
 pythonUsageHead: Final[tuple[str, ...]]         = (
-   "def usage(exitCode : int = 0) -> None:",
-   '   header : Final[str] = "\\x1b[4m"',
-   '   cmd    : Final[str] = "\\x1b[1m"',
-   '   opt    : Final[str] = "\\x1b[1m"',
-   '   arg    : Final[str] = "\\x1b[4m"',
-   '   syn    : Final[str] = "\\x1b[1m"',
-   '   reset  : Final[str] = "\\x1b[0m"',
-   "",
-   "   out : Final[TextIO] = sys.stderr if exitCode != 0 else sys.stdout",
-   "   program : Final[str] = os.path.basename(sys.argv[0])",
-   "",
+   "# ###### Usage ##############################################################",
+   "def usage(program : str, exitCode : int = 0) -> None:",
+   '   header     : Final[str]    = "\\x1b[4m"',
+   '   cmd        : Final[str]    = "\\x1b[1m"',
 )
 pythonUsageVariables: Final[tuple[str, ...]]    = (
-   '   manpage : Final[str] = f"\\x1b[1m{os.path.splitext(program)[0]}\\x1b[0m"',
-   '   homepage : Final[str] = "[\\x1b[1m\\x1b]8;;@PROJECT_HOMEPAGE_URL@\\a@PROJECT_HOMEPAGE_URL@\\a\\x1b]8;;\\a\\x1b[0m]"',
-   '   repository : Final[str] = "[\\x1b[1m\\x1b]8;;@PROJECT_SOURCE_URL@\\a@PROJECT_SOURCE_URL@\\a\\x1b]8;;\\a\\x1b[0m]"',
+   '   manpage    : Final[str]    = f"\\x1b[1m{os.path.splitext(os.path.basename(program))[0]}\\x1b[0m"',
+   '   homepage   : Final[str]    = "[\\x1b[1m\\x1b]8;;@PROJECT_HOMEPAGE_URL@\\a@PROJECT_HOMEPAGE_URL@\\a\\x1b]8;;\\a\\x1b[0m]"',
+   '   repository : Final[str]    = "[\\x1b[1m\\x1b]8;;@PROJECT_SOURCE_URL@\\a@PROJECT_SOURCE_URL@\\a\\x1b]8;;\\a\\x1b[0m]"',
 )
 pythonUsageVariablesGettext: Final[tuple[str, ...]] = (
    "   # TRANSLATORS: Text direction: LTR (Left-to-Right) or RTL (Right-to-Left)",
-   '   rtl : Final[bool] = (gettext("LTR") == "RTL")',
-   '   manpage : Final[str] = f"\\x1b[1m{os.path.splitext(program)[0]}\\x1b[0m"',
-   "   homepage : Final[str] = (",
+   '   rtl        : Final[bool]   = (gettext("LTR") == "RTL")',
+   '   manpage    : Final[str]    = f"\\x1b[1m{os.path.splitext(os.path.basename(program))[0]}\\x1b[0m"',
+   "   homepage   : Final[str]    = (",
    '      ("\\xe2\\x80\\x8e" if rtl else "") +',
    '      "[\\x1b[1m\\x1b]8;;@PROJECT_HOMEPAGE_URL@\\a@PROJECT_HOMEPAGE_URL@\\a\\x1b]8;;\\a\\x1b[0m]" +',
    '      ("\\xe2\\x80\\x8f" if rtl else "")',
    "   )",
-   "   repository : Final[str] = (",
+   "   repository : Final[str]    = (",
    '      ("\\xe2\\x80\\x8e" if rtl else "") +',
    '      "[\\x1b[1m\\x1b]8;;@PROJECT_SOURCE_URL@\\a@PROJECT_SOURCE_URL@\\a\\x1b]8;;\\a\\x1b[0m]" +',
    '      ("\\xe2\\x80\\x8f" if rtl else "")',
@@ -263,8 +256,8 @@ pythonTranslatorsComment: Final[tuple[str, ...]] = (
    '   # "Usage: <program> [options]".',
 )
 pythonInfoTranslatorsComment: Final[tuple[str, ...]] = (
-   "   # TRANSLATORS: Informational message at the end of usage:",
-   "   # {0} = manpage name, {1} = documentation URL, {2} = repository URL",
+   "      # TRANSLATORS: Informational message at the end of usage:",
+   "      # {0} = manpage name, {1} = documentation URL, {2} = repository URL",
 )
 
 
@@ -305,25 +298,23 @@ rInfoTranslatorsComment: Final[tuple[str, ...]] = (
 
 
 # ###### Self-contained Usage function for options-from-manpage ############
-def usage(exitCode: int = 0) -> None:
+def usage(program : str, exitCode : int = 0) -> None:
    """Display program syntax and command-line options, then exit."""
-   header: Final[str] = "\x1b[4m"
-   cmd:    Final[str] = "\x1b[1m"
-   opt:    Final[str] = "\x1b[1m"
-   arg:    Final[str] = "\x1b[4m"
-   syn:    Final[str] = "\x1b[1m"
-   reset:  Final[str] = "\x1b[0m"
-
-   out: Final[TextIO]   = sys.stderr if exitCode != 0 else sys.stdout
-   program: Final[str]  = os.path.basename(sys.argv[0])
-   manpage: Final[str]  = f"\x1b[1m{os.path.splitext(program)[0]}\x1b[0m"
-   homepage: Final[str] = (
+   header     : Final[str]    = "\x1b[4m"
+   cmd        : Final[str]    = "\x1b[1m"
+   opt        : Final[str]    = "\x1b[1m"
+   arg        : Final[str]    = "\x1b[4m"
+   syn        : Final[str]    = "\x1b[1m"
+   reset      : Final[str]    = "\x1b[0m"
+   out        : Final[TextIO] = sys.stderr if exitCode != 0 else sys.stdout
+   manpage    : Final[str]    = f"\x1b[1m{os.path.splitext(os.path.basename(program))[0]}\x1b[0m"
+   homepage   : Final[str]    = (
       "[\x1b[1m\x1b]8;;"
       "https://www.nntb.no/~dreibh/build-tools/"
       "\ahttps://www.nntb.no/~dreibh/build-tools/\a"
       "\x1b]8;;\a\x1b[0m]"
    )
-   repository: Final[str] = (
+   repository : Final[str]    = (
       "[\x1b[1m\x1b]8;;"
       "https://github.com/dreibh/build-tools"
       "\ahttps://github.com/dreibh/build-tools\a"
@@ -860,6 +851,7 @@ def sortOptionKey(optStr: str) -> tuple[int, str, str]:
    return (priority, plain.casefold(), plain)
 
 
+# ###### Sorting order for option entries ###################################
 def sortEntryKey(opt: OptionEntry) -> tuple[int, str, str]:
    """Key for sorting option entries based on their primary option."""
    plain: str = (
@@ -1185,21 +1177,12 @@ def renderUsagePython(
    withGettext: bool = False,
 ) -> str:
    """Generate a complete Python usage() function using an f-string block."""
-   lines: Final[list[str]] = list(pythonUsageHead)
-   if withGettext:
-      lines.extend(pythonUsageVariablesGettext)
-   else:
-      lines.extend(pythonUsageVariables)
-   lines.append("")
-
-   if withGettext:
-      lines.extend(pythonTranslatorsComment)
-
    usageText: Final[str] = "Usage:"
    usageExpr: Final[str] = f"{{gettext('{usageText}')}}" if withGettext else usageText
 
-   lines.append("   out.write(")
-   lines.append(f'      f"{{header}}{usageExpr}{{reset}}\\n"')
+   bodyLines: Final[list[str]] = [
+      f'      f"{{header}}{usageExpr}{{reset}}\\n"',
+   ]
 
    for entry in entries:
       if isinstance(entry, CommandEntry):
@@ -1212,9 +1195,9 @@ def renderUsagePython(
                .replace(styleUnderline, "{arg}")
                .replace(styleReset, "{reset}")
             )
-            lines.append(f'      f"{{cmd}}{progToken}{{reset}} {escapedArgs}\\n"')
+            bodyLines.append(f'      f"{{cmd}}{progToken}{{reset}} {escapedArgs}\\n"')
          else:
-            lines.append(f'      f"{{cmd}}{progToken}{{reset}}\\n"')
+            bodyLines.append(f'      f"{{cmd}}{progToken}{{reset}}\\n"')
       elif isinstance(entry, OptionEntry):
          escapedOpt: str = (
             entry.text.replace("\\", "\\\\")
@@ -1230,7 +1213,7 @@ def renderUsagePython(
             .replace("{opt}{{{reset}", "{syn}{{{reset}")
             .replace("{opt}}}{reset}", "{syn}}}{reset}")
          )
-         lines.append(f'      f"\\t{escapedOpt}\\n"')
+         bodyLines.append(f'      f"\\t{escapedOpt}\\n"')
       elif isinstance(entry, ArgumentEntry):
          escapedArg: str = (
             entry.text.replace("\\", "\\\\")
@@ -1239,7 +1222,31 @@ def renderUsagePython(
             .replace(styleUnderline, "{arg}")
             .replace(styleReset, "{reset}")
          )
-         lines.append(f'      f"\\t{escapedArg}\\n"')
+         bodyLines.append(f'      f"\\t{escapedArg}\\n"')
+
+   bodyText: Final[str] = "\n".join(bodyLines)
+   hasOpt: Final[bool]  = "{opt}" in bodyText
+   hasArg: Final[bool]  = "{arg}" in bodyText
+   hasSyn: Final[bool]  = "{syn}" in bodyText
+
+   lines: Final[list[str]] = list(pythonUsageHead)
+   lines.append(f"{'   ' if hasOpt else '   # '}opt        : Final[str]    = \"\\x1b[1m\"")
+   lines.append(f"{'   ' if hasArg else '   # '}arg        : Final[str]    = \"\\x1b[4m\"")
+   lines.append(f"{'   ' if hasSyn else '   # '}syn        : Final[str]    = \"\\x1b[1m\"")
+   lines.append('   reset      : Final[str]    = "\\x1b[0m"')
+   lines.append("   out        : Final[TextIO] = sys.stderr if exitCode != 0 else sys.stdout")
+
+   if withGettext:
+      lines.extend(pythonUsageVariablesGettext)
+   else:
+      lines.extend(pythonUsageVariables)
+   lines.append("")
+
+   if withGettext:
+      lines.extend(pythonTranslatorsComment)
+
+   lines.append("   out.write(")
+   lines.extend(bodyLines)
 
    infoExpr: Final[str] = f"gettext({infoFooterBraced!r})" if withGettext else repr(infoFooterBraced)
 
@@ -1621,11 +1628,11 @@ def main(argv: Sequence[str] | None = None) -> int:
    args: Final[argparse.Namespace]        = parser.parse_args(argv)
 
    if args.help:
-      usage(0)
+      usage(sys.argv[0], 0)
 
    if args.manpage is None:
       sys.stderr.write("ERROR: Missing manpage argument!\n\n")
-      usage(1)
+      usage(sys.argv[0], 1)
 
    if not args.manpage.is_file():
       sys.stderr.write(f"ERROR: File not found: '{args.manpage}'\n")
