@@ -29,13 +29,13 @@
 .\" Contact: thomas.dreibholz@gmail.com
 .\"
 .\" ###### Setup ############################################################
-.Dd May 26, 2026
+.Dd December 9, 2026
 .Dt version\-bump 1
 .Os version\-bump
 .\" ###### Name #############################################################
 .Sh NAME
 .Nm version\-bump
-.Nd Version Bump
+.Nd Synchronize and bump software and packaging version numbers
 .\" ###### Synopsis #########################################################
 .Sh SYNOPSIS
 .Nm version\-bump
@@ -45,43 +45,236 @@
 .br
 .Op Fl p | Fl \-patch
 .br
-.Op Fl p | Fl \-extra | Fl \-extra=label
+.Op Fl e | Fl \-extra | Fl \-extra Ns = Ns Ar label
 .br
 .Op Fl r | Fl \-release
 .br
-.Op Fl \-distribution Ar codename
+.Op Fl \-distribution Ns = Ns Ar distribution
+.br
+.Op Fl h | Fl \-help
 .\" ###### Description ######################################################
 .Sh DESCRIPTION
-Version Bump is a tool to help creating versioned packages
-with Git and Build Tool.
+.Nm
+synchronizes and updates upstream version numbers across build\-system
+files, operating\-system packaging metadata, changelogs, and signed
+.Xr git 1
+release tags within a software repository.
 .Pp
+When executed from the repository root,
+.Nm
+reads maintainer metadata from
+.Pa packaging.conf ,
+determines the primary upstream version from
+.Pa CMakeLists.txt ,
+.Pa configure.ac
+/
+.Pa configure.in ,
+or
+.Pa version ,
+and validates all detected packaging files for Debian/Ubuntu, RPM, Alpine
+Linux APK, FreeBSD ports, NetBSD pkgsrc, and Homebrew.
+If any secondary build or packaging file does not match the primary build
+version, a warning is printed and the out\-of\-sync file is updated to the
+target version.
+.Pp
+For Debian packages,
+.Nm
+also checks whether an open
+.Dq Intent to Package
+.Pq ITP
+bug in
+.Pa debian/changelog
+is still pending on
+.Pa tracker.debian.org
+and automatically updates outdated
+.Ql Standards\-Version
+entries in
+.Pa debian/control .
+.Pp
+All modifications are first staged into temporary
+.Pa *.new
+files and previewed via colored
+.Xr diff 1
+output.
+After interactive confirmation, target files are atomically replaced; if
+aborted or interrupted, all temporary
+.Pa *.new
+files are removed automatically.
+When finalizing an upstream release (no extra version suffix),
+.Nm
+updates
+.Pa ChangeLog
+from
+.Xr git\-log 1
+(if
+.Pa ChangeLog
+exists) and offers to commit all modified files and create a GPG\-signed
+.Xr git 1
+tag named
+.Dq Ao Ar package Ac Ns \- Ns Ao Ar version Ac .
 .\" ###### Arguments ########################################################
 .Sh ARGUMENTS
-The following options are available:
+Command\-line options are processed sequentially from left to right,
+allowing options to be combined in a single invocation:
 .Bl -tag -width indent
 .It Fl h | Fl \-help
-Prints command\-line parameters.
-.It ...
-FIXME! TBD
+Prints command\-line usage information and exits.
+.It Fl M | Fl \-major
+Increments the major version number, resets the minor and patch numbers to
+.Ql 0 ,
+and clears any extra version suffix.
+.It Fl m | Fl \-minor
+Increments the minor version number, resets the patch number to
+.Ql 0 ,
+and clears any extra version suffix.
+.It Fl p | Fl \-patch
+Increments the patch version number when no extra version suffix is active;
+if an extra pre\-release suffix is currently set, clears the suffix to
+finalize that patch version.
+.It Fl e | Fl \-extra | Fl \-extra Ns = Ns Ar label
+Sets or increments an extra (pre\-release or build) version suffix:
+.Bl -bullet -compact
+.It
+Without
+.Ar label ,
+sets the default suffix
+.Ql \(tialpha1.0
+when no extra suffix is present, or increments the trailing integer of the
+existing extra suffix (for example,
+.Ql \(tialpha1.0
+to
+.Ql \(tialpha1.1 ) .
+.It
+With
+.Ar label ,
+sets the extra suffix to
+.Ar label ,
+automatically prepending
+.Ql \(ti
+unless
+.Ar label
+already starts with
+.Ql \(ti
+or
+.Ql + ,
+and appending
+.Ql 0
+if
+.Ar label
+does not end with a digit.
+.El
+.It Fl r | Fl \-release
+Strips any extra version suffix to produce a finalized release version
+without incrementing major, minor, or patch numbers.
+.It Fl \-distribution Ns = Ns Ar distribution
+Replaces the target Debian/Ubuntu distribution codename in
+.Pa debian/changelog
+(for example,
+.Ql unstable ,
+.Ql experimental ,
+or
+.Ql noble ) .
+Can be combined with version\-bump options or used standalone.
+.El
+.\" ###### Files ############################################################
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa packaging.conf
+Repository packaging configuration defining
+.Dv MAINTAINER
+(required) and
+.Dv MAKE_DIST .
+.It Pa CMakeLists.txt
+CMake project file defining
+.Dv BUILD_MAJOR ,
+.Dv BUILD_MINOR ,
+and
+.Dv BUILD_PATCH .
+.It Pa configure.ac , Pa configure.in
+GNU Autoconf file defining package name and version via
+.Fn AC_INIT .
+.It Pa version
+Plain\-text version file containing
+.Dq Ao Ar package Ac Ao Ar version Ac .
+.It Pa debian/changelog , Pa debian/control
+Debian/Ubuntu packaging changelog and control metadata.
+.It Pa packaging/*.spec
+RPM package specification file.
+.It Pa packaging/APKBUILD
+Alpine Linux APK build script.
+.It Pa packaging/freebsd/Makefile
+FreeBSD ports
+.Pa Makefile
+defining
+.Dv DISTVERSION .
+.It Pa packaging/netbsd/Makefile
+NetBSD pkgsrc
+.Pa Makefile
+defining
+.Dv DISTNAME .
+.It Pa packaging/*.rb
+Homebrew Ruby formula file.
+.It Pa ChangeLog
+Optional upstream changelog updated from
+.Xr git\-log 1
+on finalized releases.
 .El
 .\" ###### Exit status ######################################################
 .Sh EXIT STATUS
 The
 .Nm
-tool exits with 0 on success, and >0 in case of an error.
+tool exits with 0 on success (including when declining the interactive apply
+prompt), and >0 if an error occurs or if no version or distribution change
+is requested.
 .\" ###### Examples #########################################################
 .Sh EXAMPLES
 .Bl -tag -width indent
-.It version\-bump
-.It version\-bump \-M
-.It version\-bump \-m
-.It version\-bump \-p
-.It version\-bump \-e
-.It version\-bump \-M \-\-extra=rc1
+.It Nm version\-bump
+Detect and display current build and packaging versions without modifying
+any files.
+.It Nm version\-bump Fl M
+Increment the major version (for example, from
+.Ql 3.0.1
+to
+.Ql 4.0.0 ) .
+.It Nm version\-bump Fl m
+Increment the minor version (for example, from
+.Ql 3.0.1
+to
+.Ql 3.1.0 ) .
+.It Nm version\-bump Fl p
+Increment the patch version (for example, from
+.Ql 3.0.1
+to
+.Ql 3.0.2 ) ,
+or clear an active pre\-release suffix.
+.It Nm version\-bump Fl e
+Start a default pre\-release suffix (for example,
+.Ql 3.0.1\(tialpha1.0 ) ,
+or increment the trailing number of an existing extra suffix (for example,
+.Ql 3.0.1\(tialpha1.1 ) .
+.It Nm version\-bump Fl M Fl \-extra Ns = Ns Cm rc1
+Increment the major version and attach a release\-candidate suffix (for
+example, from
+.Ql 3.0.1
+to
+.Ql 4.0.0\(tirc1 ) .
+.It Nm version\-bump Fl r
+Finalize a pre\-release version into a release (for example, from
+.Ql 4.0.0\(tirc1
+to
+.Ql 4.0.0 ) .
+.It Nm version\-bump Fl \-distribution Ns = Ns Cm experimental
+Update the Debian/Ubuntu target distribution in
+.Pa debian/changelog
+to
+.Ql experimental .
 .El
 .\" ###### Notes ############################################################
 .Sh NOTES
-This program is part of Build\-Tools. The latest version of Build\-Tools can be found on the Build\-Tools Homepage at
+This program is part of Build\-Tools.
+The latest version of Build\-Tools can be found on the Build\-Tools Homepage
+at
 .Lk https://www.nntb.no/\(tidreibh/build\-tools/ "Build\-Tools Homepage" .
 .\" ###### Authors ##########################################################
 .Sh AUTHORS

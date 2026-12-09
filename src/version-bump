@@ -63,6 +63,7 @@ RPM_SPEC_GLOB            : Final[str]              = 'packaging/*.spec'
 APK_FILE                 : Final[Path]             = Path('packaging/APKBUILD')
 FREEBSD_MAKEFILE         : Final[Path]             = Path('packaging/freebsd/Makefile')
 NETBSD_MAKEFILE          : Final[Path]             = Path('packaging/netbsd/Makefile')
+BREW_FORMULA_GLOB        : Final[str]              = 'packaging/*.rb'
 CHANGELOG_FILE           : Final[Path]             = Path('ChangeLog')
 
 ITP_TRACKER_BASE_URL     : Final[str]              = 'https://tracker.debian.org/pkg'
@@ -115,6 +116,22 @@ RE_FREEBSD_VERSION : Final[re.Pattern[str]] = re.compile(
 
 RE_NETBSD_VERSION : Final[re.Pattern[str]] = re.compile(
    r'^([ \t]*DISTNAME=[ \t]*)([a-zA-Z0-9_.+\-]+)-(\d+)\.(\d+)\.(\d+)([~+a-zA-Z.][a-zA-Z0-9.+~-]*)?[ \t]*$'
+)
+
+RE_BREW_CLASS : Final[re.Pattern[str]] = re.compile(
+   r'^[ \t]*class[ \t]+([A-Z][a-zA-Z0-9_]*)[ \t]*<[ \t]*Formula\b'
+)
+RE_BREW_URL : Final[re.Pattern[str]] = re.compile(
+   r'^([ \t]*url[ \t]+)([\'"])(.*/)([a-zA-Z0-9_.+\-]+)-(\d+)\.(\d+)\.(\d+)'
+   r'([~+_a-zA-Z][a-zA-Z0-9._+~-]*)?'
+   r'(\.(?:tar\.(?:xz|gz|bz2|zst|lz|lzma)|tgz|tbz2|txz|zip)\2(?:[ \t]*,.*)?[ \t]*)$'
+)
+RE_BREW_VERSION : Final[re.Pattern[str]] = re.compile(
+   r'^([ \t]*version[ \t]+)([\'"])(\d+)\.(\d+)\.(\d+)'
+   r'([~+_a-zA-Z][a-zA-Z0-9._+~-]*)?(\2[ \t]*)$'
+)
+RE_BREW_BODY_START : Final[re.Pattern[str]] = re.compile(
+   r'^[ \t]*(?:def[ \t]+|test[ \t]+do\b|resource[ \t]+|bottle[ \t]+do\b|patch[ \t]+do\b|head[ \t]+do\b)'
 )
 
 RE_CMAKE_PROJECT : Final[re.Pattern[str]] = re.compile(
@@ -306,6 +323,16 @@ class NetBSDTarget:
    lines   : list[str]
    package : str
    version : Version
+
+
+@dataclass(frozen=True, slots=True)
+class BrewTarget:
+   path            : Path
+   lines           : list[str]
+   formulaClass    : str
+   package         : str
+   version         : Version
+   explicitVersion : Version | None
 
 
 # ====== Staged file transaction and cleanup manager ========================
@@ -592,6 +619,56 @@ def readNetbsd(path : Path = NETBSD_MAKEFILE) -> NetBSDTarget | None:
       lines   = lines,
       package = package,
       version = version
+   )
+
+
+# ###### Read Homebrew formula configuration ################################
+def readBrew() -> BrewTarget | None:
+   formulaFiles : list[Path] = [p for p in sorted(Path().glob(BREW_FORMULA_GLOB)) if p.is_file()]
+   if not formulaFiles:
+      return None
+   if len(formulaFiles) > 1:
+      found : str = ', '.join(str(p) for p in formulaFiles)
+      fail(f'Multiple Homebrew formula files found: {found}!')
+
+   formulaPath     : Path                 = formulaFiles[0]
+   lines           : list[str]            = readLines(formulaPath)
+   formulaClass    : str | None           = None
+   package         : str | None           = None
+   urlVersion      : Version | None       = None
+   explicitVersion : Version | None       = None
+   m               : re.Match[str] | None = None
+   line            : str
+
+   for line in lines:
+      if RE_BREW_BODY_START.match(line) is not None:
+         break
+      if (formulaClass is None) and ((m := RE_BREW_CLASS.match(line)) is not None):
+         formulaClass = m.group(1)
+      elif (m := RE_BREW_URL.match(line)) is not None:
+         package    = m.group(4)
+         urlVersion = Version(int(m.group(5)), int(m.group(6)), int(m.group(7)), m.group(8) or '')
+      elif (m := RE_BREW_VERSION.match(line)) is not None:
+         explicitVersion = Version(int(m.group(3)), int(m.group(4)), int(m.group(5)), m.group(6) or '')
+
+   if (formulaClass is None) or (package is None) or (urlVersion is None):
+      requiredFields : tuple[tuple[str, object], ...] = (
+         ('Formula class', formulaClass),
+         ('url',           urlVersion if package is not None else None),
+      )
+      missing : list[str] = [name for name, val in requiredFields if val is None]
+      fail(f'Unable to detect required Homebrew formula fields ({", ".join(missing)}) in {formulaPath}!')
+
+   if (explicitVersion is not None) and (explicitVersion != urlVersion):
+      warn(f'Homebrew explicit version ({explicitVersion}) does not match URL version ({urlVersion}) in {formulaPath}!')
+
+   return BrewTarget(
+      path            = formulaPath,
+      lines           = lines,
+      formulaClass    = formulaClass,
+      package         = package,
+      version         = urlVersion,
+      explicitVersion = explicitVersion
    )
 
 
@@ -979,6 +1056,34 @@ def stageNetbsd(staging : StagingManager, target : NetBSDTarget, newVersion : Ve
       fail(f'{target.path} update failed! Check DISTNAME entry!')
 
 
+# ###### Stage updated Homebrew formula file ################################
+def stageBrew(staging : StagingManager, target : BrewTarget, newVersion : Version) -> None:
+   updatedUrl      : bool                 = False
+   updatedExplicit : bool                 = (target.explicitVersion is None)
+   inBody          : bool                 = False
+   m               : re.Match[str] | None = None
+   out             : TextIO
+   line            : str
+
+   with staging.openStaged(target.path) as out:
+      for line in target.lines:
+         if not inBody:
+            if RE_BREW_BODY_START.match(line) is not None:
+               inBody = True
+            elif (m := RE_BREW_URL.match(line)) is not None:
+               out.write(f'{m.group(1)}{m.group(2)}{m.group(3)}{m.group(4)}-{newVersion}{m.group(9)}\n')
+               updatedUrl = True
+               continue
+            elif (target.explicitVersion is not None) and ((m := RE_BREW_VERSION.match(line)) is not None):
+               out.write(f'{m.group(1)}{m.group(2)}{newVersion}{m.group(7)}\n')
+               updatedExplicit = True
+               continue
+         out.write(line)
+
+   if not (updatedUrl and updatedExplicit):
+      fail(f'{target.path} update failed! Check Homebrew url/version entries!')
+
+
 # ###### Prompt user for yes/no confirmation ################################
 def promptYesNo(question : str) -> bool:
    answer : str
@@ -1004,6 +1109,7 @@ def main() -> int:
    apk             : Final[APKTarget | None]         = readApk()
    freebsd         : Final[FreeBSDTarget | None]     = readFreebsd()
    netbsd          : Final[NetBSDTarget | None]      = readNetbsd()
+   brew            : Final[BrewTarget | None]        = readBrew()
    cmake           : Final[CMakeTarget | None]       = readCmake()
    autoconfTargets : Final[list[AutoconfTarget]]     = readAutoconf()
    versionFile     : Final[VersionFileTarget | None] = readVersionFile()
@@ -1037,6 +1143,8 @@ def main() -> int:
       package = apk.package
    if (package is None) and (netbsd is not None):
       package = netbsd.package
+   if (package is None) and (brew is not None):
+      package = brew.package
    if package is None:
       fail('Unable to find package name!')
 
@@ -1078,6 +1186,11 @@ def main() -> int:
       if netbsd.version != buildVersion:
          warn(f'NetBSD pkgsrc version ({netbsd.version}) does not match build version ({buildVersion})!')
 
+   if brew is not None:
+      sys.stdout.write(f'Version from Homebrew formula file:  {brew.version}   (in {brew.path})\n')
+      if brew.version != buildVersion:
+         warn(f'Homebrew formula version ({brew.version}) does not match build version ({buildVersion})!')
+
    # ------ Parse CLI bump options ------------------------------------------
    newVersion      : Version    = buildVersion.copy()
    newDistribution : str | None = debian.distribution if debian is not None else None
@@ -1112,6 +1225,12 @@ def main() -> int:
 
    sys.stdout.write(f'New version:                         {newVersion}\n')
 
+   brewOutOfSync       : Final[bool] = (
+      (brew is not None) and (
+         (brew.version != newVersion) or
+         ((brew.explicitVersion is not None) and (brew.explicitVersion != newVersion))
+      )
+   )
    versionChanged      : Final[bool] = (newVersion != buildVersion)
    distributionChanged : Final[bool] = (debian is not None) and (newDistribution != debian.distribution)
    hasOutOfSyncFile    : Final[bool] = (
@@ -1121,7 +1240,8 @@ def main() -> int:
       ((rpm is not None) and (rpm.version != newVersion)) or
       ((apk is not None) and (apk.version != newVersion)) or
       ((freebsd is not None) and (freebsd.version != newVersion)) or
-      ((netbsd is not None) and (netbsd.version != newVersion))
+      ((netbsd is not None) and (netbsd.version != newVersion)) or
+      brewOutOfSync
    )
 
    if (len(sys.argv) <= 1) or not (versionChanged or distributionChanged or hasOutOfSyncFile):
@@ -1174,6 +1294,9 @@ def main() -> int:
 
       if (netbsd is not None) and (versionChanged or (netbsd.version != newVersion)):
          stageNetbsd(staging, netbsd, newVersion)
+
+      if (brew is not None) and (versionChanged or brewOutOfSync):
+         stageBrew(staging, brew, newVersion)
 
       staging.showDiffs()
 
