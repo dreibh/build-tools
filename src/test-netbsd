@@ -7,50 +7,127 @@
 # it under the terms of the GNU General Public License as published by
 # the Free Software Foundation, either version 3 of the License, or
 # (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <http://www.gnu.org/licenses/>.
+#
+# Contact: dreibh@simula.no
 
 set -euo pipefail
 
-MAKE="${MAKE:-make}"
+if [ ! -f Makefile ] ; then
+   echo >&2 "ERROR: No Makefile found in current directory!"
+   exit 1
+fi
+
+if [ -z "${MAKE:-}" ] ; then
+   if [ "$(uname)" != "NetBSD" ] && command -v bmake >/dev/null 2>&1 ; then
+      MAKE="bmake"
+   else
+      MAKE="make"
+   fi
+fi
+
+export PKG_DEVELOPER=yes
 
 PACKAGE="$(${MAKE} show-var VARNAME=PKGBASE)"
+PKGNAME="$(${MAKE} show-var VARNAME=PKGNAME)"
+DISTNAME="$(${MAKE} show-var VARNAME=DISTNAME)"
 PACKAGE_VERSION="$(${MAKE} show-var VARNAME=PKGVERSION)"
-CATEGORY="$(${MAKE} show-var VARNAME=CATEGORIES | awk '{print $1}')"
+CATEGORIES="$(${MAKE} show-var VARNAME=CATEGORIES)"
+CATEGORY="$(printf '%s\n' "${CATEGORIES}" | awk '{print $1}')"
 PKGFILE="$(${MAKE} show-var VARNAME=PKGFILE)"
+PKG_TOOLS_BIN="$(${MAKE} show-var VARNAME=PKG_TOOLS_BIN)"
+
+if [ -z "${PACKAGE}" ] || [ -z "${PKGNAME}" ] || [ -z "${PACKAGE_VERSION}" ] || [ -z "${PKGFILE}" ] ; then
+   echo >&2 "ERROR: Unable to query NetBSD pkgsrc metadata from Makefile!"
+   exit 1
+fi
+
+if [ -n "${PKG_TOOLS_BIN}" ] && [ -x "${PKG_TOOLS_BIN}/pkg_add" ] ; then
+   PKG_ADD="${PKG_TOOLS_BIN}/pkg_add"
+   PKG_DELETE="${PKG_TOOLS_BIN}/pkg_delete"
+   PKG_INFO="${PKG_TOOLS_BIN}/pkg_info"
+   PKG_ADMIN="${PKG_TOOLS_BIN}/pkg_admin"
+else
+   PKG_ADD="pkg_add"
+   PKG_DELETE="pkg_delete"
+   PKG_INFO="pkg_info"
+   PKG_ADMIN="pkg_admin"
+fi
+
 
 echo "######################################################################"
+echo "MAKE:             ${MAKE}"
 echo "PACKAGE:          ${PACKAGE}"
+echo "PKGNAME:          ${PKGNAME}"
+echo "DISTNAME:         ${DISTNAME}"
 echo "PACKAGE_VERSION:  ${PACKAGE_VERSION}"
-echo "CATEGORY:         ${CATEGORY}"
+echo "CATEGORIES:       ${CATEGORIES} (primary: ${CATEGORY})"
 echo "PKGFILE:          ${PKGFILE}"
+echo "PKG_TOOLS_BIN:    ${PKG_TOOLS_BIN}"
 echo "######################################################################"
 
+
+# ====== Clean previous build artifacts =====================================
 ${MAKE} clean
 rm -f "${PKGFILE}"
 
-echo "1. ###### make deinstall ##############################################" && \
-${MAKE} deinstall && \
-echo "2. ###### make install ################################################" && \
-${MAKE} install && \
-echo "3. ###### make test ###################################################" && \
-${MAKE} test && \
-echo "4. ###### make package ################################################" && \
-${MAKE} package && \
-echo "5. ###### make deinstall ##############################################" && \
-${MAKE} deinstall && \
-echo "6. ###### pkg_add #####################################################" && \
+
+# ====== Build, QA, install, and package tests ==============================
+echo "1.  ###### make deinstall ############################################"
+${MAKE} deinstall
+
+echo "2.  ###### make test #################################################"
+${MAKE} test
+
+echo "3.  ###### make stage-install (with PKG_DEVELOPER QA checks) #########"
+${MAKE} stage-install
+
+echo "4.  ###### make install ##############################################"
+${MAKE} install
+
+echo "5.  ###### make package ##############################################"
+${MAKE} package
+
+echo "6.  ###### make deinstall ############################################"
+${MAKE} deinstall
+
+echo "7.  ###### pkg_add ###################################################"
 if [ ! -e "${PKGFILE}" ] ; then
    echo >&2 "ERROR: Package ${PKGFILE} not found!"
    exit 1
-fi && \
-pkg_add "${PKGFILE}" && \
-echo "7. ###### pkg_delete ##################################################" && \
-pkg_delete "${PACKAGE}" && \
-echo "8. ###### make reinstall ##############################################" && \
-${MAKE} reinstall && \
-echo "9. ###### make package ################################################" && \
-${MAKE} package && \
-echo "10. ##### tar tzvf package ############################################" && \
-tar tzvf "${PKGFILE}" && \
-echo "Running pkglint ..." && \
-pkglint && \
+fi
+"${PKG_ADD}" "${PKGFILE}"
+
+echo "8.  ###### pkg_admin check ###########################################"
+"${PKG_ADMIN}" check "${PKGNAME}"
+
+echo "9.  ###### pkg_delete ################################################"
+"${PKG_DELETE}" "${PKGNAME}"
+
+echo "10. ###### make reinstall ############################################"
+${MAKE} reinstall
+
+echo "11. ###### make package ##############################################"
+${MAKE} package
+
+echo "12. ###### pkg_info / tar tvf ########################################"
+"${PKG_INFO}" -B "${PKGFILE}"
+"${PKG_INFO}" -f "${PKGFILE}"
+tar tvf "${PKGFILE}"
+
+echo "13. ###### pkgsrc linters ############################################"
+if command -v pkglint >/dev/null 2>&1 ; then
+   echo "Running pkglint -Wall ..."
+   pkglint -Wall
+else
+   echo >&2 "WARNING: pkglint is not installed; skipping pkglint check."
+fi
+
 echo "====== Successfully completed! ======"
