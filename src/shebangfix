@@ -32,41 +32,278 @@
 set -euo pipefail
 
 
-# Usage:
-# find . -type f -executable | xargs ~/src/td-build-tools/shebangfix
+currentTmpDir=""
 
 
-while [ $# -gt 0 ] ; do
-   # echo "Checking $1 ..."
-   if head -n1 "$1" | grep "/bin/bash" >/dev/null; then
-      gawk -i inplace '
-         BEGIN {
-            in_header=0
-         }
-         NR==1 && /^#!\/bin\/bash/ {
-            option=$2
-            in_header=1
-            print "#!/usr/bin/env bash"
-         }
-         NR>1 && /^[^#]/ || /^$/ {
-            if(in_header==1) {
-               if(option != "") {
-                  print "\n# Bash options:\nset " option
-               }
-               in_header=0
-            }
-         }
-         NR>1 {
-            print $0
-         }
-      ' "$1"
+# ###### Clean up temporary directory #######################################
+cleanup()
+{
+   if [ -n "${currentTmpDir}" ] && [ -d "${currentTmpDir}" ] ; then
+      rm -rf "${currentTmpDir}"
+   fi
+}
 
-   elif head -n1 "$1" | grep "^#\!" >/dev/null; then
-      echo "Processing $1 ..."
-      sed \
-         -e "1s@#\!/usr/bin/python@#\!/usr/bin/env python@g" \
-         -i "$1"
+
+# ###### Version ############################################################
+version () {
+   echo "shebangfix @PROJECT_VERSION_MAJOR@.@PROJECT_VERSION_MINOR@.@PROJECT_VERSION_PATCH@"
+   exit 0
+}
+
+
+# ------ BEGIN-OF-USAGE-BLOCK ------
+# ###### Usage ##############################################################
+usage () {
+   local program="$1"
+   local exitCode="$2"
+   local header=$'\x1b[4m'
+   local cmd=$'\x1b[1m'
+   local opt=$'\x1b[1m'
+   local arg=$'\x1b[4m'
+   local syn=$'\x1b[1m'
+   local reset=$'\x1b[0m'
+   local progname="${program##*/}"
+   local manpage="${cmd}${progname%.*}${reset}"
+   local homepage=$'[\x1b[1m\x1b]8;;@PROJECT_HOMEPAGE_URL@\a@PROJECT_HOMEPAGE_URL@\a\x1b]8;;\a\x1b[0m]'
+   local repository=$'[\x1b[1m\x1b]8;;@PROJECT_SOURCE_URL@\a@PROJECT_SOURCE_URL@\a\x1b]8;;\a\x1b[0m]'
+   cat >&2 <<EOF
+${header}Usage:${reset}
+${cmd}${program}${reset}
+	${syn}[${reset}${opt}-n${reset} ${syn}|${reset} ${opt}--dry-run${reset}${syn}]${reset}
+	${syn}[${reset}${opt}-q${reset} ${syn}|${reset} ${opt}--quiet${reset}${syn}]${reset}
+	${arg}file${reset} ...
+${cmd}${program}${reset}
+	${syn}[${reset}${opt}-h${reset} ${syn}|${reset} ${opt}--help${reset}${syn}]${reset}
+${cmd}${program}${reset}
+	${syn}[${reset}${opt}-v${reset} ${syn}|${reset} ${opt}--version${reset}${syn}]${reset}
+
+EOF
+   printf >&2 "For further information, see the man page for %s, read the documentation at %s, examine the source code at %s, or consult your favourite LLM.\n" \
+      "${manpage}" "${homepage}" "${repository}"
+   exit "${exitCode}"
+}
+# ------ END-OF-USAGE-BLOCK ------
+
+
+# ###### Fix shebang in a single file #######################################
+processFile()
+{
+   local file="$1"
+   local safePath="${file}"
+   if [[ "${safePath}" != */* ]] ; then
+      safePath="./${safePath}"
    fi
 
+   if [ ! -e "${safePath}" ] && [ ! -L "${safePath}" ] ; then
+      echo >&2 "ERROR: File not found: ${file}!"
+      return 1
+   fi
+   # Skip symlinks, directories, FIFOs, sockets, and device nodes:
+   if [ -L "${safePath}" ] || [ ! -f "${safePath}" ] ; then
+      return 0
+   fi
+   if [ ! -r "${safePath}" ] ; then
+      echo >&2 "WARNING: Skipping unreadable file: ${file}"
+      return 0
+   fi
+
+   # Fast 2-byte magic check in pure Bash (skips binaries without forking):
+   local magic=""
+   IFS= LC_ALL=C read -r -n 2 -d '' magic < "${safePath}" || true
+   if [ "${magic}" != "#!" ] ; then
+      return 0
+   fi
+
+   local firstLine=""
+   IFS= read -r firstLine < "${safePath}" || true
+   firstLine="${firstLine%$'\r'}"
+
+   if [[ ! "${firstLine}" =~ ^#![[:space:]]*([^[:space:]]+)([[:space:]]+(.*))?$ ]] ; then
+      return 0
+   fi
+
+   local interpPath="${BASH_REMATCH[1]}"
+   local interpArgs="${BASH_REMATCH[3]:-}"
+   interpArgs="${interpArgs%"${interpArgs##*[![:space:]]}"}"
+
+   if [ "${interpPath}" == "/usr/bin/env" ] ; then
+      return 0
+   fi
+
+   local interpDir="${interpPath%/*}"
+   local interpName="${interpPath##*/}"
+
+   case "${interpDir}" in
+      /bin | /usr/bin | /usr/local/bin | /usr/pkg/bin | /opt/local/bin | /opt/homebrew/bin)
+         ;;
+      *)
+         return 0
+         ;;
+   esac
+
+   local mode=""
+   local newShebang=""
+   local bashOptions=""
+
+   if [ "${interpName}" == "bash" ] ; then
+      mode="bash"
+      newShebang="#!/usr/bin/env bash"
+      if [ -n "${interpArgs}" ] && [ "${interpArgs}" != "-" ] && [ "${interpArgs}" != "--" ] ; then
+         bashOptions="${interpArgs}"
+      fi
+   elif [[ "${interpName}" =~ ^(python([0-9]+(\.[0-9]+)*)?|perl([0-9]+(\.[0-9]+)*)?|ruby|Rscript|zsh|ksh|fish|lua|node|nodejs|php|tclsh|wish)$ ]] ; then
+      if [ -n "${interpArgs}" ] ; then
+         echo >&2 "WARNING: ${file}: Cannot portably rewrite '${firstLine}' to /usr/bin/env because arguments ('${interpArgs}') are present."
+         return 0
+      fi
+      mode="simple"
+      newShebang="#!/usr/bin/env ${interpName}"
+   else
+      # Leave /bin/sh, /usr/bin/awk -f, etc. untouched:
+      return 0
+   fi
+
+   if [ "${DRY_RUN}" -eq 1 ] ; then
+      if [ "${QUIET}" -eq 0 ] ; then
+         if [ -n "${bashOptions}" ] ; then
+            echo "Would update ${file}: '${firstLine}' -> '${newShebang}' (+ set ${bashOptions})"
+         else
+            echo "Would update ${file}: '${firstLine}' -> '${newShebang}'"
+         fi
+      fi
+      return 0
+   fi
+
+   if [ ! -w "${safePath}" ] ; then
+      echo >&2 "ERROR: File is not writable: ${file}!"
+      return 1
+   fi
+
+   if [ "${QUIET}" -eq 0 ] ; then
+      echo "Processing ${file}: '${firstLine}' -> '${newShebang}' ..."
+   fi
+
+   currentTmpDir="$(mktemp -d "${safePath}.shebangfix.XXXXXX")"
+   local tmpFile="${currentTmpDir}/content"
+   cp -p "${safePath}" "${tmpFile}"
+   chmod u+w "${tmpFile}"
+
+   if [ "${mode}" == "bash" ] && [ -n "${bashOptions}" ] ; then
+      SHEBANG_OPTIONS="${bashOptions}" awk '
+         BEGIN {
+            options   = ENVIRON["SHEBANG_OPTIONS"]
+            in_header = (options != "") ? 1 : 0
+         }
+         NR == 1 {
+            print "#!/usr/bin/env bash"
+            next
+         }
+         in_header == 1 && (/^[^#]/ || /^[ \t]*$/) {
+            printf "\n# Bash options:\nset %s\n", options
+            if ($0 !~ /^[ \t]*$/) {
+               printf "\n"
+            }
+            in_header = 0
+         }
+         {
+            print $0
+         }
+         END {
+            if (in_header == 1) {
+               printf "\n# Bash options:\nset %s\n", options
+            }
+         }
+      ' "${safePath}" > "${tmpFile}"
+   else
+      {
+         printf '%s\n' "${newShebang}"
+         tail -n +2 "${safePath}"
+      } > "${tmpFile}"
+   fi
+
+   if ! cmp -s "${safePath}" "${tmpFile}" ; then
+      mv -f "${tmpFile}" "${safePath}"
+   fi
+
+   rm -rf "${currentTmpDir}"
+   currentTmpDir=""
+   return 0
+}
+
+
+
+# ###### Main program #######################################################
+trap cleanup EXIT INT TERM
+
+# ====== Handle arguments ===================================================
+UNAME="$(uname)"
+case "${UNAME}" in
+   FreeBSD)
+      GETOPT="$(PATH="/usr/local/bin:${PATH}" command -v getopt || true)"
+      ;;
+   NetBSD)
+      GETOPT="$(PATH="/usr/pkg/bin:${PATH}" command -v getopt || true)"
+      ;;
+   OpenBSD)
+      GETOPT="$(command -v gnugetopt || true)"
+      ;;
+   SunOS)
+      GETOPT="$(PATH="/usr/gnu/bin:${PATH}" command -v getopt || true)"
+      ;;
+   Darwin)
+      GETOPT="$(env PATH="/opt/homebrew/opt/gnu-getopt/bin:/usr/local/opt/gnu-getopt/bin:/opt/local/bin:${PATH}" command -v getopt || true)"
+      ;;
+   *)
+      GETOPT="$(command -v getopt || true)"
+      ;;
+esac
+getoptStatus=0
+if [ -n "${GETOPT}" ] ; then
+   "${GETOPT}" -T >/dev/null 2>&1 || getoptStatus=$?
+fi
+if [ -z "${GETOPT}" ] || [ "${getoptStatus}" -ne 4 ] ; then
+   echo >&2 "ERROR: Enhanced/GNU getopt is required!"
+   exit 1
+fi
+
+if ! options="$("${GETOPT}" -o hvqn --long help,version,quiet,dry-run -a -- "$@")" ; then
+   usage "$0" 1
+fi
+
+DRY_RUN=0
+QUIET=0
+
+eval set -- "${options}"
+while [ $# -gt 0 ] ; do
+   case "$1" in
+      -h | --help)
+         usage "$0" 0
+         ;;
+      -v | --version)
+         version
+         ;;
+      -n | --dry-run)
+         DRY_RUN=1
+         ;;
+      -q | --quiet)
+         QUIET=1
+         ;;
+      --)
+         shift
+         break
+         ;;
+   esac
    shift
 done
+
+if [ $# -lt 1 ] ; then
+   usage "$0" 1
+fi
+
+exitStatus=0
+while [ $# -gt 0 ] ; do
+   processFile "$1" || exitStatus=1
+   shift
+done
+
+exit "${exitStatus}"
