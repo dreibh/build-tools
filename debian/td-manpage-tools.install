@@ -1,0 +1,6 @@
+usr/bin/check-manpage
+usr/bin/options-from-manpage
+usr/bin/update-usage-from-manpage
+usr/share/bash-completion/completions/check-manpage
+usr/share/bash-completion/completions/options-from-manpage
+usr/share/bash-completion/completions/update-usage-from-manpage

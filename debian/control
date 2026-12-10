@@ -2,19 +2,21 @@ Source: td-build-tools
 Section: utils
 Maintainer: Thomas Dreibholz <thomas.dreibholz@gmail.com>
 Homepage: https://www.nntb.no/~dreibh/build-tools/
-Build-Depends: cmake,
-               debhelper-compat (= 13)
+Vcs-Browser: https://github.com/dreibh/build-tools
+Vcs-Git: https://github.com/dreibh/build-tools.git
+Build-Depends: debhelper-compat (= 13),
+               cmake
 Standards-Version: 4.7.4
 
 Package: td-build-tool
 Architecture: all
-Depends: blhc,
+Depends: debhelper,
+         blhc,
          build-essential,
-         debhelper,
          debian-archive-keyring,
          debian-ports-archive-keyring,
          distro-info,
-         gnupg2,
+         gnupg,
          pbuilder,
          pigz,
          python3 (>= 3.9),
@@ -24,9 +26,7 @@ Depends: blhc,
          ${misc:Depends}
 Recommends: licenserecon,
             rpm,
-            rpmlint,
-            td-system-info,
-            td-system-maintenance
+            rpmlint
 Description: Build Tool
  Build Tool is a tool to help creating and maintaining package
  builds for Debian/Ubuntu, Fedora, FreeBSD and other systems.
@@ -38,21 +38,53 @@ Description: Build Tool
 
 Package: td-version-bump
 Architecture: all
-Depends: python3 (>= 3.9),
-         python3-distro,
-         python3-packaging,
-         python3-urllib3,
+Multi-Arch: foreign
+Depends: git,
+         gnupg,
+         python3 (>= 3.12),
          ${misc:Depends}
-Recommends: td-build-tool
+Recommends: distro-info,
+            td-build-tool
 Description: Version Bump
  Version Bump is a tool to help creating versioned packages
  with Git and Build Tool.
 
+Package: td-manpage-tools
+Architecture: all
+Multi-Arch: foreign
+Depends: man-db | groff | mandoc,
+         python3 (>= 3.9),
+         td-text-block,
+         ${misc:Depends}
+Recommends: make,
+            td-build-tool
+Description: Tools for manpage file processing
+ This package contains tools for the processing of manpage files:
+  * Options-from-Manpage extracts program options from a manpage.
+    It can then generate a usage() function for several programming
+    languages.
+  * Update-Usage-from-Manpage uses Options-from-Manpage to generate
+    and insert a usage() function into the corresponding source file.
+  * Check-Manpage checks a manpage for valid syntax and correct
+    rendering.
+
+Package: td-source-tools
+Architecture: all
+Multi-Arch: foreign
+Depends: ${misc:Depends}
+Recommends: td-build-tool
+Description: Tools for source file processing
+ This package contains tools for the processing of source files:
+  * ShebangFix adjusts the shebang line of scripts for
+    compatibility with different operating systems.
+
 Package: td-build-tools
 Architecture: all
 Depends: td-build-tool,
+         td-manpage-tools,
+         td-source-tools,
          td-version-bump,
          ${misc:Depends}
-Recommends: td-system-tools
+Recommends: td-system-tools-basic
 Description: Metapackage for build tools
  This package is a metapackage for the build tools.
