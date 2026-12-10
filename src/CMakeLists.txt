@@ -58,6 +58,26 @@ INSTALL(FILES       options-from-manpage.bash-completion
         DESTINATION ${CMAKE_INSTALL_DATADIR}/bash-completion/completions
         RENAME      options-from-manpage)
 
+CONFIGURE_FILE(update-usage-from-manpage update-usage-from-manpage.versioned @ONLY)
+SET_PROPERTY(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES update-usage-from-manpage.versioned)
+INSTALL(PROGRAMS    ${CMAKE_CURRENT_BINARY_DIR}/update-usage-from-manpage.versioned
+        DESTINATION ${CMAKE_INSTALL_BINDIR}
+        RENAME      update-usage-from-manpage)
+INSTALL(FILES       update-usage-from-manpage.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
+INSTALL(FILES       update-usage-from-manpage.bash-completion
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/bash-completion/completions
+        RENAME      update-usage-from-manpage)
+
+CONFIGURE_FILE(check-manpage check-manpage.versioned @ONLY)
+SET_PROPERTY(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES check-manpage.versioned)
+INSTALL(PROGRAMS    ${CMAKE_CURRENT_BINARY_DIR}/check-manpage.versioned
+        DESTINATION ${CMAKE_INSTALL_BINDIR}
+        RENAME      check-manpage)
+INSTALL(FILES       check-manpage.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
+INSTALL(FILES       check-manpage.bash-completion
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/bash-completion/completions
+        RENAME      check-manpage)
+
 CONFIGURE_FILE(shebangfix shebangfix.versioned @ONLY)
 SET_PROPERTY(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES shebangfix.versioned)
 INSTALL(PROGRAMS    ${CMAKE_CURRENT_BINARY_DIR}/shebangfix.versioned

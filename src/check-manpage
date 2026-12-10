@@ -11,7 +11,7 @@
 # ===========================================================================
 #
 # Packaging Scripts
-# Copyright (C) 2021-2027 by Thomas Dreibholz
+# Copyright (C) 2021-2026 by Thomas Dreibholz
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -32,8 +32,302 @@
 set -euo pipefail
 
 
+currentErrFile=""
+
+
+# ###### Clean up temporary file ############################################
+cleanup()
+{
+   if [ -n "${currentErrFile}" ] && [ -e "${currentErrFile}" ] ; then
+      rm -f "${currentErrFile}"
+   fi
+   currentErrFile=""
+}
+
+
+# ###### Resolve an installed UTF-8 locale ##################################
+findUtf8Locale()
+{
+   if command -v locale >/dev/null 2>&1 ; then
+      local availableLocales
+      availableLocales="$(locale -a 2>/dev/null || true)"
+      local candidate
+      for candidate in C.UTF-8 C.utf8 en_US.UTF-8 en_US.utf8 ; do
+         if printf '%s\n' "${availableLocales}" | grep -qxF "${candidate}" ; then
+            printf '%s\n' "${candidate}"
+            return 0
+         fi
+      done
+      candidate="$(printf '%s\n' "${availableLocales}" | grep -iE '\.utf-?8$' | head -n 1 || true)"
+      if [ -n "${candidate}" ] ; then
+         printf '%s\n' "${candidate}"
+         return 0
+      fi
+   fi
+   printf 'C\n'
+}
+
+
+# ###### Detect available manpage checker backend ###########################
+detectBackend()
+{
+   if command -v man >/dev/null 2>&1 && LC_ALL=C man --help 2>&1 | grep -q -- '--warnings' ; then
+      printf 'man-db\n'
+      return 0
+   fi
+
+   local groffBin
+   groffBin="$(PATH="/usr/local/bin:/usr/pkg/bin:/usr/gnu/bin:/opt/homebrew/bin:/opt/local/bin:${PATH}" command -v groff || true)"
+   if [ -n "${groffBin}" ] ; then
+      printf 'groff:%s\n' "${groffBin}"
+      return 0
+   fi
+
+   if command -v mandoc >/dev/null 2>&1 ; then
+      printf 'mandoc\n'
+      return 0
+   fi
+
+   return 1
+}
+
+
+# ###### Stream compressed manpage to stdout ################################
+decompressManpage()
+{
+   local file="$1"
+   case "${file}" in
+      *.gz)
+         gzip -dc "${file}"
+         ;;
+      *.bz2)
+         bzip2 -dc "${file}"
+         ;;
+      *.xz | *.lzma)
+         xz -dc "${file}"
+         ;;
+      *.zst)
+         zstd -dc "${file}"
+         ;;
+      *)
+         cat "${file}"
+         ;;
+   esac
+}
+
+
+# ###### Version ############################################################
+version () {
+   echo "check-manpage @PROJECT_VERSION_MAJOR@.@PROJECT_VERSION_MINOR@.@PROJECT_VERSION_PATCH@"
+   exit 0
+}
+
+
+# ------ BEGIN-OF-USAGE-BLOCK ------
+# ###### Usage ##############################################################
+usage () {
+   local program="$1"
+   local exitCode="$2"
+   local header=$'\x1b[4m'
+   local cmd=$'\x1b[1m'
+   local opt=$'\x1b[1m'
+   local arg=$'\x1b[4m'
+   local syn=$'\x1b[1m'
+   local reset=$'\x1b[0m'
+   local progname="${program##*/}"
+   local manpage="${cmd}${progname%.*}${reset}"
+   local homepage=$'[\x1b[1m\x1b]8;;@PROJECT_HOMEPAGE_URL@\a@PROJECT_HOMEPAGE_URL@\a\x1b]8;;\a\x1b[0m]'
+   local repository=$'[\x1b[1m\x1b]8;;@PROJECT_SOURCE_URL@\a@PROJECT_SOURCE_URL@\a\x1b]8;;\a\x1b[0m]'
+   cat >&2 <<EOF
+${header}Usage:${reset}
+${cmd}${program}${reset}
+	${syn}[${reset}${opt}-q${reset} ${syn}|${reset} ${opt}--quiet${reset}${syn}]${reset}
+	${syn}[${reset}${opt}-w${reset} ${arg}width${reset} ${syn}|${reset} ${opt}--width${reset} ${arg}width${reset}${syn}]${reset}
+	${arg}manpage${reset} ...
+${cmd}${program}${reset}
+	${syn}[${reset}${opt}-h${reset} ${syn}|${reset} ${opt}--help${reset}${syn}]${reset}
+${cmd}${program}${reset}
+	${syn}[${reset}${opt}-v${reset} ${syn}|${reset} ${opt}--version${reset}${syn}]${reset}
+
+EOF
+   printf >&2 "For further information, see the man page for %s, read the documentation at %s, examine the source code at %s, or consult your favourite LLM.\n" \
+      "${manpage}" "${homepage}" "${repository}"
+   exit "${exitCode}"
+}
+# ------ END-OF-USAGE-BLOCK ------
+
+
+
+# ###### Main program #######################################################
+trap cleanup EXIT
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 143' TERM
+
+# ====== Handle arguments ===================================================
+UNAME="$(uname)"
+case "${UNAME}" in
+   FreeBSD)
+      GETOPT="$(PATH="/usr/local/bin:${PATH}" command -v getopt || true)"
+      ;;
+   NetBSD)
+      GETOPT="$(PATH="/usr/pkg/bin:${PATH}" command -v getopt || true)"
+      ;;
+   OpenBSD)
+      GETOPT="$(command -v gnugetopt || true)"
+      ;;
+   SunOS)
+      GETOPT="$(PATH="/usr/gnu/bin:${PATH}" command -v getopt || true)"
+      ;;
+   Darwin)
+      GETOPT="$(env PATH="/opt/homebrew/opt/gnu-getopt/bin:/usr/local/opt/gnu-getopt/bin:/opt/local/bin:${PATH}" command -v getopt || true)"
+      ;;
+   *)
+      GETOPT="$(command -v getopt || true)"
+      ;;
+esac
+getoptStatus=0
+if [ -n "${GETOPT}" ] ; then
+   "${GETOPT}" -T >/dev/null 2>&1 || getoptStatus=$?
+fi
+if [ -z "${GETOPT}" ] || [ "${getoptStatus}" -ne 4 ] ; then
+   echo >&2 "ERROR: Enhanced/GNU getopt is required!"
+   exit 1
+fi
+
+if ! options="$("${GETOPT}" -o hvqw: --long help,version,quiet,width: -a -- "$@")" ; then
+   usage "$0" 1
+fi
+
+QUIET=0
+WIDTH=80
+
+eval set -- "${options}"
 while [ $# -gt 0 ] ; do
-   echo "Checking $1 ..."
-   LC_ALL=en_US.UTF-8 MANROFFSEQ='' MANWIDTH=80 man --warnings -E UTF-8 -l -Tutf8 -Z "$1" >/dev/null
+   case "$1" in
+      -h | --help)
+         usage "$0" 0
+         ;;
+      -v | --version)
+         version
+         ;;
+      -q | --quiet)
+         QUIET=1
+         ;;
+      -w | --width)
+         WIDTH="$2"
+         if [[ ! "${WIDTH}" =~ ^[1-9][0-9]*$ ]] || [ "${WIDTH}" -lt 20 ] ; then
+            echo >&2 "ERROR: Invalid width '${WIDTH}' (must be an integer >= 20)!"
+            usage "$0" 1
+         fi
+         shift
+         ;;
+      --)
+         shift
+         break
+         ;;
+   esac
    shift
 done
+
+if [ $# -lt 1 ] ; then
+   usage "$0" 1
+fi
+
+
+# ====== Prepare environment and checker backend ============================
+UTF8_LOCALE="$(findUtf8Locale)"
+BACKEND="$(detectBackend || true)"
+if [ -z "${BACKEND}" ] ; then
+   echo >&2 "ERROR: Neither man-db, groff, nor mandoc is installed!"
+   exit 1
+fi
+
+GROFF_CMD=()
+if [[ "${BACKEND}" == groff:* ]] ; then
+   groffBin="${BACKEND#groff:}"
+   BACKEND="groff"
+   GROFF_CMD=( "${groffBin}" )
+   if printf '' | "${groffBin}" -k -mandoc -Tutf8 -z >/dev/null 2>&1 ; then
+      GROFF_CMD+=( "-k" )
+   fi
+   if printf '' | "${groffBin}" -t -mandoc -Tutf8 -z >/dev/null 2>&1 ; then
+      GROFF_CMD+=( "-t" )
+   fi
+   GROFF_CMD+=( "-mandoc" "-mtty-char" "-Tutf8" "-rLL=${WIDTH}n" "-rLT=${WIDTH}n" "-wmac" "-z" )
+fi
+
+currentErrFile="$(mktemp "${TMPDIR:-/tmp}/check-manpage.XXXXXX")"
+
+
+# ====== Check manpages =====================================================
+exitStatus=0
+while [ $# -gt 0 ] ; do
+   manpage="$1"
+   shift
+
+   safePath="${manpage}"
+   if [[ "${safePath}" != */* ]] ; then
+      safePath="./${safePath}"
+   fi
+
+   if [ ! -f "${safePath}" ] || [ ! -r "${safePath}" ] ; then
+      echo >&2 "ERROR: Manpage ${manpage} not found or not readable!"
+      exitStatus=1
+      continue
+   fi
+   if [ ! -s "${safePath}" ] ; then
+      echo >&2 "ERROR: Manpage ${manpage} is empty!"
+      exitStatus=1
+      continue
+   fi
+
+   if [ "${QUIET}" -eq 0 ] ; then
+      echo "Checking ${manpage} ..."
+   fi
+
+   : > "${currentErrFile}"
+   cmdStatus=0
+   case "${BACKEND}" in
+      man-db)
+         LC_ALL="${UTF8_LOCALE}" MANROFFSEQ='' MANWIDTH="${WIDTH}" \
+            man --warnings -E UTF-8 -l -Tutf8 -Z "${safePath}" \
+            >/dev/null 2>"${currentErrFile}" || cmdStatus=$?
+         ;;
+      groff)
+         case "${safePath}" in
+            *.gz | *.bz2 | *.xz | *.lzma | *.zst)
+               decompressManpage "${safePath}" | \
+                  LC_ALL="${UTF8_LOCALE}" "${GROFF_CMD[@]}" \
+                  >/dev/null 2>"${currentErrFile}" || cmdStatus=$?
+               ;;
+            *)
+               LC_ALL="${UTF8_LOCALE}" "${GROFF_CMD[@]}" "${safePath}" \
+                  >/dev/null 2>"${currentErrFile}" || cmdStatus=$?
+               ;;
+         esac
+         ;;
+      mandoc)
+         case "${safePath}" in
+            *.bz2 | *.xz | *.lzma | *.zst)
+               decompressManpage "${safePath}" | \
+                  LC_ALL="${UTF8_LOCALE}" mandoc -T utf8 -O "width=${WIDTH}" -W error \
+                  >/dev/null 2>"${currentErrFile}" || cmdStatus=$?
+               ;;
+            *)
+               LC_ALL="${UTF8_LOCALE}" mandoc -T utf8 -O "width=${WIDTH}" -W error "${safePath}" \
+                  >/dev/null 2>"${currentErrFile}" || cmdStatus=$?
+               ;;
+         esac
+         ;;
+   esac
+
+   if [ -s "${currentErrFile}" ] ; then
+      cat >&2 "${currentErrFile}"
+   fi
+   if [ "${cmdStatus}" -ne 0 ] || [ -s "${currentErrFile}" ] ; then
+      echo >&2 "ERROR: Manpage check failed for ${manpage}!"
+      exitStatus=1
+   fi
+done
+
+exit "${exitStatus}"

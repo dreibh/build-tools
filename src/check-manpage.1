@@ -1,0 +1,148 @@
+.\" ===========================================================================
+.\"                ____        _ _     _     _____           _
+.\"               | __ ) _   _(_) | __| |   |_   _|__   ___ | |___
+.\"               |  _ \| | | | | |/ _` |_____| |/ _ \ / _ \| / __|
+.\"               | |_) | |_| | | | (_| |_____| | (_) | (_) | \__ \
+.\"               |____/ \__,_|_|_|\__,_|     |_|\___/ \___/|_|___/
+.\"
+.\"                              --- Build-Tools ---
+.\"                    https://www.nntb.no/~dreibh/build-tools/
+.\" ===========================================================================
+.\"
+.\" Packaging Scripts
+.\" Copyright (C) 2021-2026 by Thomas Dreibholz
+.\"
+.\" This program is free software: you can redistribute it and/or modify
+.\" it under the terms of the GNU General Public License as published by
+.\" the Free Software Foundation, either version 3 of the License, or
+.\" (at your option) any later version.
+.\"
+.\" This program is distributed in the hope that it will be useful,
+.\" but WITHOUT ANY WARRANTY; without even the implied warranty of
+.\" MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+.\" GNU General Public License for more details.
+.\"
+.\" You should have received a copy of the GNU General Public License
+.\" along with this program.  If not, see <http://www.gnu.org/licenses/>.
+.\"
+.\" Contact: thomas.dreibholz@gmail.com
+.\"
+.\" ###### Setup ############################################################
+.Dd December 10, 2026
+.Dt CHECK-MANPAGE 1
+.Os
+.\" ###### Name #############################################################
+.Sh NAME
+.Nm check-manpage
+.Nd validate manual pages for roff and mdoc formatting errors and warnings
+.\" ###### Synopsis #########################################################
+.Sh SYNOPSIS
+.Nm check-manpage
+.Op Fl q | Fl -quiet
+.br
+.Op Fl w Ar width | Fl -width Ar width
+.br
+.Ar manpage ...
+.Nm check-manpage
+.Op Fl h | Fl -help
+.Nm check-manpage
+.Op Fl v | Fl -version
+.\" ###### Description ######################################################
+.Sh DESCRIPTION
+.Nm
+validates one or more
+.Xr mdoc 7 ,
+.Xr man 7 ,
+or
+.Xr roff 7
+manual page files by formatting them in UTF-8 mode at a fixed terminal width
+and failing if any syntax errors or formatting warnings
+.Pq such as undefined macros or overlong unbreakable lines
+are emitted.
+.Pp
+To operate reliably across Linux, BSD, macOS, Solaris, and minimal build
+containers,
+.Nm
+automatically selects an installed UTF-8 locale and uses the first available
+formatter backend:
+.Bl -enum
+.It
+GNU
+.Sy man-db
+.Pq Ic man --warnings -E UTF-8 -l -Tutf8 -Z ,
+.It
+GNU
+.Xr groff 1
+.Pq Ic groff -mandoc -mtty-char -Tutf8 -wmac -z , No with Fl k No and Fl t No enabled when supported ,
+or
+.It
+.Xr mandoc 1
+.Pq Ic mandoc -T utf8 -W error .
+.El
+.Pp
+Both uncompressed manual pages and compressed manual pages
+.Pq Pa .gz , .bz2 , .xz , .lzma , No and Pa .zst
+are supported.
+All specified files are checked in a single run; missing, unreadable, or
+empty files, non-zero formatter exit codes, and any diagnostic output on
+standard error cause
+.Nm
+to report a failure.
+.\" ###### Options ##########################################################
+.Sh OPTIONS
+The following options and operands are supported:
+.Bl -tag -width 12n
+.It Fl q , Fl -quiet
+Suppress informational progress messages on standard output; warnings and
+errors are still written to standard error.
+.It Fl w Ar width , Fl -width Ar width
+Set the terminal line width in columns used for layout and line-break checks
+.Pq integer >= 20 ; default: Ql 80 .
+.It Fl h , Fl -help
+Print command-line usage information and exit.
+.It Fl v , Fl -version
+Print the program version and exit.
+.It Ar manpage ...
+One or more uncompressed or compressed manual page files to validate.
+.El
+.\" ###### Exit status ######################################################
+.Sh EXIT STATUS
+The
+.Nm
+tool exits with 0 if all specified manual pages pass validation without
+warnings or errors, and >0 if invalid options are given, no manual pages are
+specified, no supported formatter backend is installed, or any manual page
+produces warnings or errors.
+.\" ###### Examples #########################################################
+.Sh EXAMPLES
+Validate all section 1 manual pages in a directory at the default 80-column
+width:
+.Pp
+.Dl $ check-manpage src/*.1
+.Pp
+Validate a manual page against a 100-column terminal width:
+.Pp
+.Dl $ check-manpage --width 100 src/options-from-manpage.1
+.Pp
+Quietly validate all manual pages across a repository tree:
+.Pp
+.Dl $ find . -name '*.[1-9]' -print0 | xargs -0 -r check-manpage -q
+.\" ###### See also #########################################################
+.Sh SEE ALSO
+.Xr groff 1 ,
+.Xr man 1 ,
+.Xr mandoc 1 ,
+.Xr options-from-manpage 1 ,
+.Xr update-usage-from-manpage 1 ,
+.Xr man 7 ,
+.Xr mdoc 7 ,
+.Xr roff 7
+.\" ###### Notes ############################################################
+.Sh NOTES
+This program is part of Build-Tools.
+The latest version of Build-Tools can be found on the Build-Tools Homepage
+at
+.Lk https://www.nntb.no/\(tidreibh/build-tools/ "Build-Tools Homepage" .
+.\" ###### Authors ##########################################################
+.Sh AUTHORS
+.An Thomas Dreibholz Aq Mt thomas.dreibholz@gmail.com
