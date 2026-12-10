@@ -78,6 +78,14 @@ infoFooterPrintf: Final[str] = (
    "or consult your favourite LLM."
 )
 
+# Escaped CMake placeholders emitted into generated usage() functions
+# (using \x40 for '@' so CMake CONFIGURE_FILE(@ONLY) does not replace them
+# when configuring options-from-manpage itself):
+placeholderHomepageUrl: Final[str]     = "\x40PROJECT_HOMEPAGE_URL\x40"
+placeholderSourceUrl: Final[str]       = "\x40PROJECT_SOURCE_URL\x40"
+placeholderPerlHomepageUrl: Final[str] = "\\\x40PROJECT_HOMEPAGE_URL\\\x40"
+placeholderPerlSourceUrl: Final[str]   = "\\\x40PROJECT_SOURCE_URL\\\x40"
+
 
 # ###### C usage function definitions #######################################
 cUsageHead: Final[tuple[str, ...]]              = (
@@ -230,8 +238,8 @@ pythonUsageHead: Final[tuple[str, ...]]         = (
 )
 pythonUsageVariables: Final[tuple[str, ...]]    = (
    '   manpage    : Final[str]    = f"\\x1b[1m{os.path.splitext(os.path.basename(program))[0]}\\x1b[0m"',
-   '   homepage   : Final[str]    = "[\\x1b[1m\\x1b]8;;@PROJECT_HOMEPAGE_URL@\\a@PROJECT_HOMEPAGE_URL@\\a\\x1b]8;;\\a\\x1b[0m]"',
-   '   repository : Final[str]    = "[\\x1b[1m\\x1b]8;;@PROJECT_SOURCE_URL@\\a@PROJECT_SOURCE_URL@\\a\\x1b]8;;\\a\\x1b[0m]"',
+   f'   homepage   : Final[str]    = "[\\x1b[1m\\x1b]8;;{placeholderHomepageUrl}\\a{placeholderHomepageUrl}\\a\\x1b]8;;\\a\\x1b[0m]"',
+   f'   repository : Final[str]    = "[\\x1b[1m\\x1b]8;;{placeholderSourceUrl}\\a{placeholderSourceUrl}\\a\\x1b]8;;\\a\\x1b[0m]"',
 )
 pythonUsageVariablesGettext: Final[tuple[str, ...]] = (
    "   # TRANSLATORS: Text direction: LTR (Left-to-Right) or RTL (Right-to-Left)",
@@ -239,12 +247,12 @@ pythonUsageVariablesGettext: Final[tuple[str, ...]] = (
    '   manpage    : Final[str]    = f"\\x1b[1m{os.path.splitext(os.path.basename(program))[0]}\\x1b[0m"',
    "   homepage   : Final[str]    = (",
    '      ("\\xe2\\x80\\x8e" if rtl else "") +',
-   '      "[\\x1b[1m\\x1b]8;;@PROJECT_HOMEPAGE_URL@\\a@PROJECT_HOMEPAGE_URL@\\a\\x1b]8;;\\a\\x1b[0m]" +',
+   f'      "[\\x1b[1m\\x1b]8;;{placeholderHomepageUrl}\\a{placeholderHomepageUrl}\\a\\x1b]8;;\\a\\x1b[0m]" +',
    '      ("\\xe2\\x80\\x8f" if rtl else "")',
    "   )",
    "   repository : Final[str]    = (",
    '      ("\\xe2\\x80\\x8e" if rtl else "") +',
-   '      "[\\x1b[1m\\x1b]8;;@PROJECT_SOURCE_URL@\\a@PROJECT_SOURCE_URL@\\a\\x1b]8;;\\a\\x1b[0m]" +',
+   f'      "[\\x1b[1m\\x1b]8;;{placeholderSourceUrl}\\a{placeholderSourceUrl}\\a\\x1b]8;;\\a\\x1b[0m]" +',
    '      ("\\xe2\\x80\\x8f" if rtl else "")',
    "   )",
 )
@@ -1130,11 +1138,11 @@ def renderUsageShell(
       lines.append("      lrm=$'\\xe2\\x80\\x8e'")
       lines.append("      rlm=$'\\xe2\\x80\\x8f'")
       lines.append("   fi")
-      lines.append('   local homepage="${lrm}"$\'[\\x1b[1m\\x1b]8;;@PROJECT_HOMEPAGE_URL@\\a@PROJECT_HOMEPAGE_URL@\\a\\x1b]8;;\\a\\x1b[0m]\'"${rlm}"')
-      lines.append('   local repository="${lrm}"$\'[\\x1b[1m\\x1b]8;;@PROJECT_SOURCE_URL@\\a@PROJECT_SOURCE_URL@\\a\\x1b]8;;\\a\\x1b[0m]\'"${rlm}"')
+      lines.append(f'   local homepage="${{lrm}}"$\'[\\x1b[1m\\x1b]8;;{placeholderHomepageUrl}\\a{placeholderHomepageUrl}\\a\\x1b]8;;\\a\\x1b[0m]\'"${{rlm}}"')
+      lines.append(f'   local repository="${{lrm}}"$\'[\\x1b[1m\\x1b]8;;{placeholderSourceUrl}\\a{placeholderSourceUrl}\\a\\x1b]8;;\\a\\x1b[0m]\'"${{rlm}}"')
    else:
-      lines.append("   local homepage=$'[\\x1b[1m\\x1b]8;;@PROJECT_HOMEPAGE_URL@\\a@PROJECT_HOMEPAGE_URL@\\a\\x1b]8;;\\a\\x1b[0m]'")
-      lines.append("   local repository=$'[\\x1b[1m\\x1b]8;;@PROJECT_SOURCE_URL@\\a@PROJECT_SOURCE_URL@\\a\\x1b]8;;\\a\\x1b[0m]'")
+      lines.append(f"   local homepage=$'[\\x1b[1m\\x1b]8;;{placeholderHomepageUrl}\\a{placeholderHomepageUrl}\\a\\x1b]8;;\\a\\x1b[0m]'")
+      lines.append(f"   local repository=$'[\\x1b[1m\\x1b]8;;{placeholderSourceUrl}\\a{placeholderSourceUrl}\\a\\x1b]8;;\\a\\x1b[0m]'")
 
    if withGettext:
       lines.append("   local usageHeader")
@@ -1334,11 +1342,11 @@ def renderUsagePerl(
       lines.append('   my $rtl = (gettext("LTR") eq "RTL");')
       lines.append('   my $lrm = ($rtl ? "\\xe2\\x80\\x8e" : "");')
       lines.append('   my $rlm = ($rtl ? "\\xe2\\x80\\x8f" : "");')
-      lines.append('   my $homepage   = "${lrm}[${cmd}\\x1b]8;;\\@PROJECT_HOMEPAGE_URL\\@\\a\\@PROJECT_HOMEPAGE_URL\\@\\a\\x1b]8;;\\a${reset}]${rlm}";')
-      lines.append('   my $repository = "${lrm}[${cmd}\\x1b]8;;\\@PROJECT_SOURCE_URL\\@\\a\\@PROJECT_SOURCE_URL\\@\\a\\x1b]8;;\\a${reset}]${rlm}";')
+      lines.append(f'   my $homepage   = "${{lrm}}[${{cmd}}\\x1b]8;;{placeholderPerlHomepageUrl}\\a{placeholderPerlHomepageUrl}\\a\\x1b]8;;\\a${{reset}}]${{rlm}}";')
+      lines.append(f'   my $repository = "${{lrm}}[${{cmd}}\\x1b]8;;{placeholderPerlSourceUrl}\\a{placeholderPerlSourceUrl}\\a\\x1b]8;;\\a${{reset}}]${{rlm}}";')
    else:
-      lines.append('   my $homepage   = "[${cmd}\\x1b]8;;\\@PROJECT_HOMEPAGE_URL\\@\\a\\@PROJECT_HOMEPAGE_URL\\@\\a\\x1b]8;;\\a${reset}]";')
-      lines.append('   my $repository = "[${cmd}\\x1b]8;;\\@PROJECT_SOURCE_URL\\@\\a\\@PROJECT_SOURCE_URL\\@\\a\\x1b]8;;\\a${reset}]";')
+      lines.append(f'   my $homepage   = "[${{cmd}}\\x1b]8;;{placeholderPerlHomepageUrl}\\a{placeholderPerlHomepageUrl}\\a\\x1b]8;;\\a${{reset}}]";')
+      lines.append(f'   my $repository = "[${{cmd}}\\x1b]8;;{placeholderPerlSourceUrl}\\a{placeholderPerlSourceUrl}\\a\\x1b]8;;\\a${{reset}}]";')
 
    lines.append("")
 
@@ -1372,29 +1380,36 @@ def renderUsageR(
 ) -> str:
    """Generate a complete GNU R usage() function using cat(..., file = stderr(), sep = "")."""
    def formatTokensToR(text: str, isOption: bool = False, isCommand: bool = False, progVar: str = "") -> str:
+      tokenOpt: Final[str]   = "\x01OPT\x01"
+      tokenSyn: Final[str]   = "\x01SYN\x01"
+      tokenArg: Final[str]   = "\x01ARG\x01"
+      tokenReset: Final[str] = "\x01RESET\x01"
+
       escaped: str = text.replace("\\", "\\\\").replace('"', '\\"')
       escaped = (
-         escaped.replace(styleBold, "@@@OPT@@@")
-         .replace(styleUnderline, "@@@ARG@@@")
-         .replace(styleReset, "@@@RESET@@@")
+         escaped.replace(styleBold, tokenOpt)
+         .replace(styleUnderline, tokenArg)
+         .replace(styleReset, tokenReset)
       )
       escaped = (
-         escaped.replace("@@@OPT@@@[@@@RESET@@@", "@@@SYN@@@[@@@RESET@@@")
-         .replace("@@@OPT@@@]@@@RESET@@@", "@@@SYN@@@]@@@RESET@@@")
-         .replace("@@@OPT@@@|@@@RESET@@@", "@@@SYN@@@|@@@RESET@@@")
-         .replace("@@@OPT@@@\\{@@@RESET@@@", "@@@SYN@@@\\{@@@RESET@@@")
-         .replace("@@@OPT@@@\\}@@@RESET@@@", "@@@SYN@@@\\}@@@RESET@@@")
-         .replace("@@@OPT@@@{@@@RESET@@@", "@@@SYN@@@{@@@RESET@@@")
-         .replace("@@@OPT@@@}@@@RESET@@@", "@@@SYN@@@}@@@RESET@@@")
+         escaped.replace(f"{tokenOpt}[{tokenReset}", f"{tokenSyn}[{tokenReset}")
+         .replace(f"{tokenOpt}]{tokenReset}", f"{tokenSyn}]{tokenReset}")
+         .replace(f"{tokenOpt}|{tokenReset}", f"{tokenSyn}|{tokenReset}")
+         .replace(f"{tokenOpt}\\{{{tokenReset}", f"{tokenSyn}\\{{{tokenReset}")
+         .replace(f"{tokenOpt}\\}}{tokenReset}", f"{tokenSyn}\\}}{tokenReset}")
+         .replace(f"{tokenOpt}{{{tokenReset}", f"{tokenSyn}{{{tokenReset}")
+         .replace(f"{tokenOpt}}}{tokenReset}", f"{tokenSyn}}}{tokenReset}")
       )
-      pattern: Final[re.Pattern[str]] = re.compile(r"(@@@OPT@@@|@@@SYN@@@|@@@ARG@@@|@@@RESET@@@)")
+      pattern: Final[re.Pattern[str]] = re.compile(
+         f"({tokenOpt}|{tokenSyn}|{tokenArg}|{tokenReset})"
+      )
       rawTokens: Final[list[str]]     = pattern.split(escaped)
 
       varMap: Final[dict[str, str]] = {
-         "@@@OPT@@@":   "opt",
-         "@@@SYN@@@":   "syn",
-         "@@@ARG@@@":   "arg",
-         "@@@RESET@@@": "reset",
+         tokenOpt:   "opt",
+         tokenSyn:   "syn",
+         tokenArg:   "arg",
+         tokenReset: "reset",
       }
 
       pieces: list[str] = []
@@ -1458,14 +1473,14 @@ def renderUsageR(
       lines.append('   rtl <- (gettext("LTR") == "RTL")')
       lines.append('   lrm <- if (rtl) "\\xe2\\x80\\x8e" else ""')
       lines.append('   rlm <- if (rtl) "\\xe2\\x80\\x8f" else ""')
-      lines.append('   homepage   <- paste0(lrm, "[\\x1b[1m\\x1b]8;;@PROJECT_HOMEPAGE_URL@\\a@PROJECT_HOMEPAGE_URL@\\a\\x1b]8;;\\a\\x1b[0m]", rlm)')
-      lines.append('   repository <- paste0(lrm, "[\\x1b[1m\\x1b]8;;@PROJECT_SOURCE_URL@\\a@PROJECT_SOURCE_URL@\\a\\x1b]8;;\\a\\x1b[0m]", rlm)')
+      lines.append(f'   homepage   <- paste0(lrm, "[\\x1b[1m\\x1b]8;;{placeholderHomepageUrl}\\a{placeholderHomepageUrl}\\a\\x1b]8;;\\a\\x1b[0m]", rlm)')
+      lines.append(f'   repository <- paste0(lrm, "[\\x1b[1m\\x1b]8;;{placeholderSourceUrl}\\a{placeholderSourceUrl}\\a\\x1b]8;;\\a\\x1b[0m]", rlm)')
       lines.append("")
       lines.extend(rTranslatorsComment)
       lines.append('   usageHeader <- gettext("Usage:")')
    else:
-      lines.append('   homepage   <- "[\\x1b[1m\\x1b]8;;@PROJECT_HOMEPAGE_URL@\\a@PROJECT_HOMEPAGE_URL@\\a\\x1b]8;;\\a\\x1b[0m]"')
-      lines.append('   repository <- "[\\x1b[1m\\x1b]8;;@PROJECT_SOURCE_URL@\\a@PROJECT_SOURCE_URL@\\a\\x1b]8;;\\a\\x1b[0m]"')
+      lines.append(f'   homepage   <- "[\\x1b[1m\\x1b]8;;{placeholderHomepageUrl}\\a{placeholderHomepageUrl}\\a\\x1b]8;;\\a\\x1b[0m]"')
+      lines.append(f'   repository <- "[\\x1b[1m\\x1b]8;;{placeholderSourceUrl}\\a{placeholderSourceUrl}\\a\\x1b]8;;\\a\\x1b[0m]"')
       lines.append('   usageHeader <- "Usage:"')
 
    lines.append("   cat(")
