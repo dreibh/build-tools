@@ -478,7 +478,7 @@ def readFreeBSDPackagingInformation() -> dict[str,Any]:
 
    # ====== Initialise ======================================================
    packageInfo         : dict[str,Any]    = { }
-   port_makefile_names : Final[list[str]] = glob.glob('freebsd/*/Makefile')
+   port_makefile_names : Final[list[str]] = glob.glob('packaging/freebsd/Makefile')
 
    # ====== Obtain package configuration ====================================
    if len(port_makefile_names) > 0:
