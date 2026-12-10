@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+
+set -eu
+
+TARBALL="$1"
+
+tmpdir="$(mktemp -d)"
+tar -xJf "${TARBALL}" -C "${tmpdir}"
+cmake -S "${tmpdir}/subnetcalc-3.0.1" -B "${tmpdir}/build"
+cmake --build "${tmpdir}/build" -j
+ctest --test-dir "${tmpdir}/build" --output-on-failure
+rm -rf "${tmpdir}"
