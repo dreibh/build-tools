@@ -32,7 +32,11 @@
 #### PROGRAMS                                                            ####
 #############################################################################
 
-INSTALL(PROGRAMS    build-tool   DESTINATION ${CMAKE_INSTALL_BINDIR})
+CONFIGURE_FILE(build-tool build-tool.versioned @ONLY)
+SET_PROPERTY(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES build-tool.versioned)
+INSTALL(PROGRAMS    ${CMAKE_CURRENT_BINARY_DIR}/build-tool.versioned
+        DESTINATION ${CMAKE_INSTALL_BINDIR}
+        RENAME      build-tool)
 INSTALL(FILES       build-tool.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
 INSTALL(FILES       build-tool.bash-completion
         DESTINATION ${CMAKE_INSTALL_DATADIR}/bash-completion/completions
