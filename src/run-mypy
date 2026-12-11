@@ -11,7 +11,7 @@
 # ===========================================================================
 #
 # Run MyPy for Python Scripts
-# Copyright (C) 2024-2027 by Thomas Dreibholz
+# Copyright (C) 2024-2026 by Thomas Dreibholz
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -32,33 +32,71 @@
 set -euo pipefail
 
 
-# Automatically find all Python scripts in subdirectories:
-SCRIPTS="$(
-(
-   find . -path '*/.*' -type d -prune \
-      -o \( \
-            \( -type f -perm -100 ! -name "*~" \) \
-            -o -name "*.py" \
-         \) -print
-) | while read -r name ; do
-   if [[ "$(head -n1 "${name}" | strings)" =~ (python) ]] ; then
-      echo "${name}"
+# ###### Version ############################################################
+version () {
+   echo "run-mypy @PROJECT_VERSION_MAJOR@.@PROJECT_VERSION_MINOR@.@PROJECT_VERSION_PATCH@"
+   exit 0
+}
+
+
+# ------ BEGIN-OF-USAGE-BLOCK ------
+# ###### Usage ##############################################################
+usage () {
+   local program="$1"
+   local exitCode="$2"
+   local header=$'\x1b[4m'
+   local cmd=$'\x1b[1m'
+   local opt=$'\x1b[1m'
+   local arg=$'\x1b[4m'
+   local syn=$'\x1b[1m'
+   local reset=$'\x1b[0m'
+   local progname="${program##*/}"
+   local manpage="${cmd}${progname%.*}${reset}"
+   local homepage=$'[\x1b[1m\x1b]8;;@PROJECT_HOMEPAGE_URL@\a@PROJECT_HOMEPAGE_URL@\a\x1b]8;;\a\x1b[0m]'
+   local repository=$'[\x1b[1m\x1b]8;;@PROJECT_SOURCE_URL@\a@PROJECT_SOURCE_URL@\a\x1b]8;;\a\x1b[0m]'
+   cat >&2 <<EOF
+${header}Usage:${reset}
+${cmd}${program}${reset}
+	${syn}[${reset}${opt}-k${reset} ${syn}|${reset} ${opt}--keep-going${reset}${syn}]${reset}
+	${syn}[${reset}${opt}-m${reset} ${arg}executable${reset} ${syn}|${reset} ${opt}--mypy${reset} ${arg}executable${reset}${syn}]${reset}
+	${syn}[${reset}${opt}-p${reset} ${arg}interpreter${reset} ${syn}|${reset} ${opt}--python${reset} ${arg}interpreter${reset}${syn}]${reset}
+	${syn}[${reset}${opt}-q${reset} ${syn}|${reset} ${opt}--quiet${reset}${syn}]${reset}
+	${syn}[${reset}${arg}path${reset} ...${syn}]${reset}
+${cmd}${program}${reset}
+	${syn}[${reset}${opt}-h${reset} ${syn}|${reset} ${opt}--help${reset}${syn}]${reset}
+${cmd}${program}${reset}
+	${syn}[${reset}${opt}-v${reset} ${syn}|${reset} ${opt}--version${reset}${syn}]${reset}
+
+EOF
+   printf >&2 "For further information, see the man page for %s, read the documentation at %s, examine the source code at %s, or consult your favourite LLM.\n" \
+      "${manpage}" "${homepage}" "${repository}"
+   exit "${exitCode}"
+}
+# ------ END-OF-USAGE-BLOCK ------
+
+
+# ###### Determine usable banner width ######################################
+get-columns ()
+{
+   local columns
+   columns="$(print-utf8 -t 2>/dev/null || echo "80")"
+   columns="${columns%% *}"
+   if [[ ! "${columns}" =~ ^[0-9]+$ ]] || [ "${columns}" -lt 20 ] ; then
+      columns=80
    fi
-done
-)"
+   echo "$((columns - 2))"
+}
 
 
 # ###### Helper function to show failure ####################################
 exit-failed ()
 {
    local columns
-   columns="$(print-utf8 -t 2>/dev/null || echo "80")"
-   columns="${columns/ */}"
-   columns=$((columns - 2))
+   columns="$(get-columns)"
 
    echo
-   print-utf8 -n -s "\e[1;31;5m█" "▀" "█\e[0m" ;
-   echo "CHECK FAILED!" | figlet -w "${columns}" | print-utf8 -n -C "\e[1;31;5m█\e[25m" "\e[5m█\e[0m" ;
+   print-utf8 -n -s "\e[1;31;5m█" "▀" "█\e[0m"
+   echo "CHECK FAILED!" | figlet -w "${columns}" | print-utf8 -n -C "\e[1;31;5m█\e[25m" "\e[5m█\e[0m"
    print-utf8 -n -s "\e[1;31;5m█" "▄" "█\e[0m"
    exit 1
 }
@@ -68,13 +106,11 @@ exit-failed ()
 exit-success ()
 {
    local columns
-   columns="$(print-utf8 -t 2>/dev/null || echo "80")"
-   columns="${columns/ */}"
-   columns=$((columns - 2))
+   columns="$(get-columns)"
 
    echo
-   print-utf8 -n -s "\e[1;32m█" "▀" "█\e[0m" ;
-   echo "ALL CHECKS SUCCEEDED!" | figlet -w "${columns}" | print-utf8 -n -C "\e[1;32m█\e[25m" "█\e[0m" ;
+   print-utf8 -n -s "\e[1;32m█" "▀" "█\e[0m"
+   echo "ALL CHECKS SUCCEEDED!" | figlet -w "${columns}" | print-utf8 -n -C "\e[1;32m█\e[25m" "█\e[0m"
    print-utf8 -n -s "\e[1;32m█" "▄" "█\e[0m"
    exit 0
 }
@@ -85,36 +121,164 @@ show-script ()
 {
    local script="$1"
    local columns
-   columns="$(print-utf8 -t 2>/dev/null || echo "80")"
-   columns="${columns/ */}"
-   columns=$((columns - 2))
+   columns="$(get-columns)"
 
-   print-utf8 -n -s "\e[1;36m█" "▀" "█\e[0m" ;
-   figlet -w "${columns}" "$(basename "${script}")" | print-utf8 -n -C "\e[1;36m█\e[25m" "█\e[0m" ;
+   print-utf8 -n -s "\e[1;36m█" "▀" "█\e[0m"
+   figlet -w "${columns}" "$(basename "${script}")" | print-utf8 -n -C "\e[1;36m█\e[25m" "█\e[0m"
    print-utf8 -n -s "\e[1;36m█" "▄" "█\e[0m"
+}
+
+
+# ###### Check whether a file is a Python script ############################
+is-python-script ()
+{
+   local file="$1"
+   if [[ "${file}" == *.py ]] ; then
+      return 0
+   fi
+   if [ ! -r "${file}" ] ; then
+      return 1
+   fi
+
+   local magic=""
+   IFS= LC_ALL=C read -r -n 2 -d '' magic < "${file}" || true
+   if [ "${magic}" != "#!" ] ; then
+      return 1
+   fi
+
+   local firstLine=""
+   IFS= LC_ALL=C read -r firstLine < "${file}" || true
+   firstLine="${firstLine%$'\r'}"
+   if [[ "${firstLine}" =~ ^#![[:space:]]*.*python ]] ; then
+      return 0
+   fi
+   return 1
 }
 
 
 
 # ###### Main program #######################################################
 
+# ====== Handle arguments ===================================================
+UNAME="$(uname)"
+case "${UNAME}" in
+   FreeBSD)
+      GETOPT="$(PATH="/usr/local/bin:${PATH}" command -v getopt || true)"
+      ;;
+   NetBSD)
+      GETOPT="$(PATH="/usr/pkg/bin:${PATH}" command -v getopt || true)"
+      ;;
+   OpenBSD)
+      GETOPT="$(command -v gnugetopt || true)"
+      ;;
+   SunOS)
+      GETOPT="$(PATH="/usr/gnu/bin:${PATH}" command -v getopt || true)"
+      ;;
+   Darwin)
+      GETOPT="$(env PATH="/opt/homebrew/opt/gnu-getopt/bin:/usr/local/opt/gnu-getopt/bin:/opt/local/bin:${PATH}" command -v getopt || true)"
+      ;;
+   *)
+      GETOPT="$(command -v getopt || true)"
+      ;;
+esac
+getoptStatus=0
+if [ -n "${GETOPT}" ] ; then
+   "${GETOPT}" -T >/dev/null 2>&1 || getoptStatus=$?
+fi
+if [ -z "${GETOPT}" ] || [ "${getoptStatus}" -ne 4 ] ; then
+   echo >&2 "ERROR: Enhanced/GNU getopt is required!"
+   exit 1
+fi
+
+if ! options="$("${GETOPT}" \
+   -o hvkqm:p: \
+   --long help,version,keep-going,quiet,mypy:,python: \
+   -a -- "$@")" ; then
+   usage "$0" 1
+fi
+
+KEEP_GOING=0
+QUIET=0
+MYPY_OPT=""
+PYTHON_OPT=""
+
+eval set -- "${options}"
+while [ $# -gt 0 ] ; do
+   case "$1" in
+      -h | --help)
+         usage "$0" 0
+         ;;
+      -v | --version)
+         version
+         ;;
+      -k | --keep-going)
+         KEEP_GOING=1
+         ;;
+      -m | --mypy)
+         if [ -z "$2" ] ; then
+            echo >&2 "ERROR: --mypy requires a non-empty executable path or name!"
+            usage "$0" 1
+         fi
+         MYPY_OPT="$2"
+         shift
+         ;;
+      -p | --python)
+         if [ -z "$2" ] ; then
+            echo >&2 "ERROR: --python requires a non-empty interpreter path or name!"
+            usage "$0" 1
+         fi
+         PYTHON_OPT="$2"
+         shift
+         ;;
+      -q | --quiet)
+         QUIET=1
+         ;;
+      --)
+         shift
+         break
+         ;;
+   esac
+   shift
+done
+
+
 # ====== Find locations of Python interpreter, MyPy, and tools ==============
-PYTHON="$(command -v python || command -v python3 || true)"
-if [ ! -x "${PYTHON}" ] ; then
+if [ -n "${PYTHON_OPT}" ] ; then
+   if [[ "${PYTHON_OPT}" == */* ]] ; then
+      PYTHON="${PYTHON_OPT}"
+   else
+      PYTHON="$(command -v "${PYTHON_OPT}" || true)"
+   fi
+else
+   PYTHON="$(command -v python || command -v python3 || true)"
+fi
+if [ -z "${PYTHON}" ] || [ -d "${PYTHON}" ] || [ ! -x "${PYTHON}" ] ; then
    echo >&2 "ERROR: Unable to identify Python executable!"
    exit 1
 fi
 echo "Python: ${PYTHON}"
-# shellcheck disable=SC2001
-MYPY="$(echo "${PYTHON}" | sed -e 's#/[^/]*$#/mypy#')"
-if [ ! -x "${MYPY}" ] ; then
+
+if [ -n "${MYPY_OPT}" ] ; then
+   if [[ "${MYPY_OPT}" == */* ]] ; then
+      MYPY="${MYPY_OPT}"
+   else
+      MYPY="$(command -v "${MYPY_OPT}" || true)"
+   fi
+else
+   MYPY="${PYTHON%/*}/mypy"
+   if [ ! -x "${MYPY}" ] ; then
+      MYPY="$(command -v mypy || true)"
+   fi
+fi
+if [ -z "${MYPY}" ] || [ -d "${MYPY}" ] || [ ! -x "${MYPY}" ] ; then
    echo >&2 "ERROR: Unable to identify MyPy executable!"
    echo >&2 "Try this (within the correct Python environment):"
    echo >&2 "pip install mypy"
    exit 1
 fi
 echo "MyPy: ${MYPY}"
-if ! command -v print-utf8 2>/dev/null ; then
+
+if ! command -v print-utf8 >/dev/null 2>&1 ; then
    echo >&2 "ERROR: Print-UTF8 (from System-Tools) is not installed! Try:"
    echo >&2 " * Ubuntu:  sudo apt-add-repository -sy ppa:dreibh/ppa"
    echo >&2 "           sudo apt install -y td-system-tools"
@@ -124,7 +288,7 @@ if ! command -v print-utf8 2>/dev/null ; then
    echo >&2 " * See https://www.nntb.no/~dreibh/system-tools/#binary-package-installation for other systems!"
    exit 1
 fi
-if ! command -v figlet >/dev/null ; then
+if ! command -v figlet >/dev/null 2>&1 ; then
    echo >&2 "ERROR: Figlet is not installed! Try:"
    echo >&2 " * Ubuntu/Debian: sudo apt install -y figlet"
    echo >&2 " * Fedora:        sudo dnf install -y figlet"
@@ -139,15 +303,75 @@ if ! command -v figlet >/dev/null ; then
 fi
 
 
+# ====== Discover Python scripts ============================================
+if [ $# -eq 0 ] ; then
+   targets=( "." )
+else
+   targets=( "$@" )
+fi
+
+rawScripts=()
+for target in "${targets[@]}" ; do
+   if [ ! -e "${target}" ] ; then
+      echo >&2 "ERROR: Path not found: ${target}!"
+      exit 1
+   fi
+   if [ -f "${target}" ] ; then
+      rawScripts+=( "${target}" )
+   elif [ -d "${target}" ] ; then
+      while IFS= read -r candidate ; do
+         if [ -n "${candidate}" ] && is-python-script "${candidate}" ; then
+            rawScripts+=( "${candidate}" )
+         fi
+      done < <(
+         find "${target}" \
+            \( ! -name '.' ! -name '..' -name '.*' -type d -prune \) \
+            -o -type f \( \
+                  \( -perm -100 ! -name '*~' ! -name '*.versioned' \) \
+                  -o -name '*.py' \
+               \) -print | LC_ALL=C sort
+      )
+   else
+      echo >&2 "WARNING: Skipping non-regular path: ${target}"
+   fi
+done
+
+scripts=()
+if [ "${#rawScripts[@]}" -gt 0 ] ; then
+   while IFS= read -r script ; do
+      if [ -n "${script}" ] ; then
+         scripts+=( "${script}" )
+      fi
+   done < <(printf '%s\n' "${rawScripts[@]}" | awk '!seen[$0]++')
+fi
+
+
 # ====== Run MyPy ===========================================================
-for script in $SCRIPTS ; do
-   echo -e "\e[34mChecking ${script} ...\e[0m"
-   show-script "${script}"
-   "${MYPY}" --strict \
+if [ "${#scripts[@]}" -eq 0 ] ; then
+   echo "No Python scripts found."
+   exit-success
+fi
+
+failedCount=0
+for script in "${scripts[@]}" ; do
+   printf '\e[34mChecking %s ...\e[0m\n' "${script}"
+   if [ "${QUIET}" -eq 0 ] ; then
+      show-script "${script}"
+   fi
+   if ! "${MYPY}" --strict \
       --install-types --non-interactive \
       --ignore-missing-imports          \
       --show-traceback                  \
       --python-executable "${PYTHON}"   \
-      "${script}" || exit-failed
+      "${script}" ; then
+      failedCount=$((failedCount + 1))
+      if [ "${KEEP_GOING}" -eq 0 ] ; then
+         exit-failed
+      fi
+   fi
 done
+
+if [ "${failedCount}" -gt 0 ] ; then
+   exit-failed
+fi
 exit-success

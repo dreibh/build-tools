@@ -1,0 +1,169 @@
+.\" ===========================================================================
+.\"                ____        _ _     _     _____           _
+.\"               | __ ) _   _(_) | __| |   |_   _|__   ___ | |___
+#.\"               |  _ \| | | | | |/ _` |_____| |/ _ \ / _ \| / __|
+.\"               | |_) | |_| | | | (_| |_____| | (_) | (_) | \__ \
+.\"               |____/ \__,_|_|_|\__,_|     |_|\___/ \___/|_|___/
+.\"
+.\"                              --- Build-Tools ---
+.\"                    https://www.nntb.no/~dreibh/build-tools/
+.\" ===========================================================================
+.\"
+.\" Run ShellCheck
+.\" Copyright (C) 2024-2026 by Thomas Dreibholz
+.\"
+.\" This program is free software: you can redistribute it and/or modify
+.\" it under the terms of the GNU General Public License as published by
+.\" the Free Software Foundation, either version 3 of the License, or
+.\" (at your option) any later version.
+.\"
+.\" This program is distributed in the hope that it will be useful,
+.\" but WITHOUT ANY WARRANTY; without even the implied warranty of
+.\" MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+.\" GNU General Public License for more details.
+.\"
+.\" You should have received a copy of the GNU General Public License
+.\" along with this program.  If not, see <http://www.gnu.org/licenses/>.
+.\"
+.\" Contact: thomas.dreibholz@gmail.com
+.\"
+.\" ###### Setup ############################################################
+.Dd December 11, 2026
+.Dt RUN-SHELLCHECK 1
+.Os
+.\" ###### Name #############################################################
+.Sh NAME
+.Nm run-shellcheck
+.Nd discover and validate shell scripts with ShellCheck
+.\" ###### Synopsis #########################################################
+.Sh SYNOPSIS
+.Nm run-shellcheck
+.Op Fl k | Fl -keep-going
+.Op Fl q | Fl -quiet
+.Op Fl s Ar executable | Fl -shellcheck Ar executable
+.Op Fl S Ar severity | Fl -severity Ar severity
+.Op Ar path ...
+.Nm run-shellcheck
+.Op Fl h | Fl -help
+.Nm run-shellcheck
+.Op Fl v | Fl -version
+.\" ###### Description ######################################################
+.Sh DESCRIPTION
+.Nm
+discovers shell scripts and Bash completion files and validates each file with
+.Xr shellcheck 1
+using
+.Fl x
+(allowing external sourced files to be followed) and colored output.
+.Pp
+When invoked without
+.Ar path
+operands,
+.Nm
+recursively scans the current working directory, skipping hidden directories
+.Pq Pa .* ,
+editor backup files
+.Pq Pa *\(ti ,
+and CMake intermediate
+.Pa *.versioned
+files, and selects
+.Pa *.sh ,
+.Pa *.bash ,
+and
+.Pa *.bash-completion
+files, executable scripts whose shebang line invokes a supported POSIX/Bourne
+or Bash-family shell
+.Pq Ic sh , bash , dash , ksh , ash , No or Ic bats ,
+and files containing a leading
+.Ql "# shellcheck shell=..."
+directive.
+When one or more
+.Ar path
+files or directories are supplied,
+.Nm
+filters the given files and recursively scans any given directories.
+.Pp
+Before checking each script,
+.Nm
+renders an ANSI/UTF-8 framed
+.Xr figlet 6
+banner via
+.Xr print-utf8 1
+(unless
+.Fl q
+is specified), followed by a summary banner indicating overall success or
+failure.
+.\" ###### Options ##########################################################
+.Sh OPTIONS
+The following options are available:
+.Bl -tag -width 26n
+.It Fl k , Fl -keep-going
+Continue checking all remaining scripts after a validation failure instead of
+aborting on the first failing script, and exit with a non-zero status at the
+end if any check failed.
+.It Fl q , Fl -quiet
+Suppress per-script
+.Xr figlet 6
+banners while still printing the checked file paths,
+.Xr shellcheck 1
+diagnostics, and the final result banner.
+.It Fl s Ar executable , Fl -shellcheck Ar executable
+Use the specified
+.Xr shellcheck 1
+executable path or command name instead of probing
+.Ev PATH .
+.It Fl S Ar severity , Fl -severity Ar severity
+Set the minimum severity of diagnostics to consider:
+.Ql error ,
+.Ql warning ,
+.Ql info ,
+or
+.Ql style .
+.It Fl h , Fl -help
+Print command-line usage information and exit.
+.It Fl v , Fl -version
+Print the program version and exit.
+.It Ar path ...
+Optional files or directories to check.
+Defaults to the current working directory
+.Pq Pa . .
+.El
+.\" ###### Exit status ######################################################
+.Sh EXIT STATUS
+The
+.Nm
+tool exits with 0 on success, and >0 in case of an error.
+.\" ###### Examples #########################################################
+.Sh EXAMPLES
+Validate all shell scripts and Bash completions under the current working
+directory:
+.Pp
+.Dl $ run-shellcheck
+.Pp
+Check all scripts across two directories without stopping at the first failure,
+reporting only warnings and errors:
+.Pp
+.Dl $ run-shellcheck --keep-going --severity warning scripts/ packaging/
+.Pp
+Validate specific scripts quietly without per-file banners:
+.Pp
+.Dl $ run-shellcheck --quiet make-ppa shebangfix
+.\" ###### See also #########################################################
+.Sh SEE ALSO
+.Xr build-tool 1 ,
+.Xr check-manpage 1 ,
+.Xr options-from-manpage 1 ,
+.Xr print-utf8 1 ,
+.Xr run-mypy 1 ,
+.Xr shebangfix 1 ,
+.Xr shellcheck 1 ,
+.Xr figlet 6
+.\" ###### Notes ############################################################
+.Sh NOTES
+This program is part of Build-Tools.
+The latest version of Build-Tools can be found on the Build-Tools Homepage
+at
+.Lk https://www.nntb.no/\(tidreibh/build-tools/ "Build-Tools Homepage" .
+.\" ###### Authors ##########################################################
+.Sh AUTHORS
+.An Thomas Dreibholz Aq Mt thomas.dreibholz@gmail.com
