@@ -1,30 +1,23 @@
 Name: td-build-tools
 Version: 0.4.5
 Release: 1
-Summary: Build tools
-Group: Applications/System
+Summary: Metapackage for build tools
 License: GPL-3.0-or-later
-URL: https://www.nntb.no/~dreibh/td-build-tools/
-Source: https://www.nntb.no/~dreibh/td-build-tools/download/%{name}-%{version}.tar.xz
+URL: https://www.nntb.no/~dreibh/build-tools/
+Source: https://www.nntb.no/~dreibh/build-tools/download/%{name}-%{version}.tar.xz
 
-AutoReqProv: on
 BuildRequires: cmake
 BuildRequires: gcc
 BuildRequires: gcc-c++
 
 BuildArch: noarch
-Requires: %{name}-build-tool = %{version}-%{release}
-Requires: %{name}-version-bump = %{version}-%{release}
-
+Requires: td-build-tool = %{version}-%{release}
+Requires: td-manpage-tools = %{version}-%{release}
+Requires: td-source-tools = %{version}-%{release}
+Requires: td-version-bump = %{version}-%{release}
+Recommends: td-system-tools-basic
 
 %description
-Build Tool is a tool to help creating and maintaining package
-builds for Debian/Ubuntu, Fedora, FreeBSD and other systems.
-It performs the following tasks:
-creating a source tarball,
-creating a source package (Debian/Ubuntu, Fedora, etc.),
-building binary packages from the source package (including
-cross-architecture builds).
 This package is a metapackage for the build tools.
 
 
@@ -41,9 +34,9 @@ This package is a metapackage for the build tools.
 # ====== Apply shebang fix for scripts ======================================
 for directory in %{_bindir} ; do
    find "%{buildroot}/$directory" -type f -exec sed -i \
-      -e 's|^#!/usr/bin/env bash|#!/usr/bin/bash|' \
-      -e 's|^#!/usr/bin/env python3|#!/usr/bin/python3|' \
-      -e 's|^#!/usr/bin/env Rscript|#!/usr/bin/Rscript|' \
+      -e '1s|^#!/usr/bin/env bash|#!/usr/bin/bash|' \
+      -e '1s|^#!/usr/bin/env python3|#!/usr/bin/python3|' \
+      -e '1s|^#!/usr/bin/env Rscript|#!/usr/bin/Rscript|' \
       {} +
 done
 # ===========================================================================
@@ -51,19 +44,24 @@ done
 %files
 
 
-%package build-tool
+%package -n td-build-tool
 Summary: Build Tool
 BuildArch: noarch
+Requires: diffutils
+Requires: gnupg2
 Requires: mock
 Requires: python3 >= 3.9
 Requires: python3-distro
-Requires: python3-packaging
 Requires: rpm
+Requires: rpm-build
 Requires: rpmlint
-Recommends: td-system-info
-Recommends: td-system-maintenance
+Requires: tar
+Recommends: distro-info
+Recommends: rpm-sign
+Provides: %{name}-build-tool = %{version}-%{release}
+Obsoletes: %{name}-build-tool < %{version}-%{release}
 
-%description build-tool
+%description -n td-build-tool
 Build Tool is a tool to help creating and maintaining package
 builds for Debian/Ubuntu, Fedora, FreeBSD and other systems.
 It performs the following tasks:
@@ -72,29 +70,90 @@ creating a source package (Debian/Ubuntu, Fedora, etc.),
 building binary packages from the source package (including
 cross-architecture builds).
 
-%files build-tool
+%files -n td-build-tool
 %{_bindir}/build-tool
 %{_datadir}/bash-completion/completions/build-tool
 %dir %attr(0755, root, root) %{_datadir}/build-tools/
 %{_datadir}/build-tools/pbuilderrc
-%{_mandir}/man1/build-tool.1.gz
+%{_mandir}/man1/build-tool.1*
 
 
-%package version-bump
+%package -n td-version-bump
 Summary: Version Bump
 BuildArch: noarch
-Requires: python3 >= 3.9
-Requires: python3-distro
-Recommends: %{name}-build-tool = %{version}-%{release}
+Requires: git
+Requires: gnupg2
+Requires: python3 >= 3.12
+Recommends: distro-info
+Recommends: td-build-tool = %{version}-%{release}
+Provides: %{name}-version-bump = %{version}-%{release}
+Obsoletes: %{name}-version-bump < %{version}-%{release}
 
-%description version-bump
+%description -n td-version-bump
 Version Bump is a tool to help creating versioned packages
 with Git and Build Tool.
 
-%files version-bump
+%files -n td-version-bump
 %{_bindir}/version-bump
 %{_datadir}/bash-completion/completions/version-bump
-%{_mandir}/man1/version-bump.1.gz
+%{_mandir}/man1/version-bump.1*
+
+
+%package -n td-manpage-tools
+Summary: Tools for manpage file processing
+BuildArch: noarch
+Requires: (man-db or man or groff-base or groff or mandoc)
+Requires: bash
+Requires: diffutils
+Requires: python3 >= 3.9
+Requires: td-print-utf8
+Requires: td-text-block
+Requires: util-linux
+Recommends: make
+Recommends: td-build-tool = %{version}-%{release}
+Provides: %{name}-manpage-tools = %{version}-%{release}
+
+%description -n td-manpage-tools
+This package contains tools for the processing of manpage files:
+ * Options-from-Manpage extracts program options from a manpage.
+   It can then generate a usage() function for several programming
+   languages.
+ * Update-Usage-from-Manpage uses Options-from-Manpage to generate
+   and insert a usage() function into the corresponding source file.
+ * Check-Manpage checks a manpage for valid syntax and correct
+   rendering.
+
+%files -n td-manpage-tools
+%{_bindir}/check-manpage
+%{_bindir}/options-from-manpage
+%{_bindir}/update-usage-from-manpage
+%{_datadir}/bash-completion/completions/check-manpage
+%{_datadir}/bash-completion/completions/options-from-manpage
+%{_datadir}/bash-completion/completions/update-usage-from-manpage
+%{_mandir}/man1/check-manpage.1*
+%{_mandir}/man1/options-from-manpage.1*
+%{_mandir}/man1/update-usage-from-manpage.1*
+
+
+%package -n td-source-tools
+Summary: Tools for source file processing
+BuildArch: noarch
+Requires: /usr/bin/awk
+Requires: bash
+Requires: coreutils
+Requires: util-linux
+Recommends: td-build-tool = %{version}-%{release}
+Provides: %{name}-source-tools = %{version}-%{release}
+
+%description -n td-source-tools
+This package contains tools for the processing of source files:
+ * ShebangFix adjusts the shebang line of scripts for
+   compatibility with different operating systems.
+
+%files -n td-source-tools
+%{_bindir}/shebangfix
+%{_datadir}/bash-completion/completions/shebangfix
+%{_mandir}/man1/shebangfix.1*
 
 
 %changelog

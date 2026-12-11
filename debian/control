@@ -10,18 +10,19 @@ Standards-Version: 4.7.4
 
 Package: td-build-tool
 Architecture: all
-Depends: debhelper,
-         blhc,
+Depends: blhc,
          build-essential,
+         debhelper,
          debian-archive-keyring,
          debian-ports-archive-keyring,
+         devscripts,
          distro-info,
          gnupg,
+         lintian,
          pbuilder,
          pigz,
          python3 (>= 3.9),
          python3-distro,
-         python3-urllib3,
          reprepro,
          ${misc:Depends}
 Recommends: licenserecon,
@@ -54,6 +55,7 @@ Architecture: all
 Multi-Arch: foreign
 Depends: man-db | groff | mandoc,
          python3 (>= 3.9),
+         td-print-utf8,
          td-text-block,
          ${misc:Depends}
 Recommends: make,
