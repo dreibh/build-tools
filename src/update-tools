@@ -84,7 +84,11 @@ if [ -d .github/workflows ] ; then
    for workflow in ${WORKFLOWS} ; do
       echo "Copying ci/${workflow} ..."
       if [ -e ".github/workflows/${workflow}" ] ; then
-         cp "${WORKFLOWS_DIRECTORY}/.github/workflows/${workflow}" ".github/workflows/${workflow}"
+         if [ ! "${WORKFLOWS_DIRECTORY}/.github/workflows/${workflow}" -ef ".github/workflows/${workflow}" ] ; then
+            cp "${WORKFLOWS_DIRECTORY}/.github/workflows/${workflow}" ".github/workflows/${workflow}"
+         else
+            echo "SKIPPING identical file ${WORKFLOWS_DIRECTORY}/.github/workflows/${workflow}!"
+         fi
       else
          echo "SKIPPING workflow ${workflow}!"
       fi
