@@ -11,7 +11,7 @@
 # ===========================================================================
 #
 # Unified Build Tool
-# Copyright (C) 2021-2027 by Thomas Dreibholz
+# Copyright (C) 2021-2026 by Thomas Dreibholz
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -33,6 +33,7 @@ from __future__ import annotations
 import functools
 import getopt
 import glob
+import io
 import os
 import pprint
 import random
@@ -91,8 +92,9 @@ ValidTools : Final[tuple[str, ...]] = (
    'build-rpm',
 )
 
-DebianCodenames        : list[str] | None = None   # Will be initialised later!
-UbuntuCodenames        : list[str] | None = None   # Will be initialised later!
+DebianCodenames         : list[str] | None = None   # Will be initialised later!
+UbuntuCodenames         : list[str] | None = None   # Will be initialised later!
+_RecordedSummaryEntries : Final[set[str]]  = set()
 
 DebhelperLatestVersion : Final[int]           = 13
 DebhelperCompatFixes   : Final[dict[str,int]] = {
@@ -170,6 +172,14 @@ def usage(program : str, exitCode : int = 0) -> None:
 # ###########################################################################
 # #### Helper Functions                                                  ####
 # ###########################################################################
+
+
+# ###### Write a deduplicated line to the summary file ######################
+def writeSummaryEntry(summaryFile : TextIO | None, line : str) -> None:
+   if (summaryFile is not None) and (line not in _RecordedSummaryEntries):
+      _RecordedSummaryEntries.add(line)
+      summaryFile.write(line)
+      summaryFile.flush()
 
 
 # ###### Print section header ###############################################
@@ -291,7 +301,8 @@ def _compareDebianArchiveTuples(a : tuple[str, str, str],
 
 # ###### Parse RPM %package / %files target binary package name #############
 def parseRpmSubpackageTarget(argsText : str, basePackageName : str, allowBare : bool) -> str | None:
-   cleaned : str       = re.sub(r'#.*$', '', argsText).strip()
+   cleaned : str = re.sub(r'#.*$', '', argsText)
+   cleaned = cleaned.replace('%{name}', basePackageName).replace('%{NAME}', basePackageName).strip()
    tokens  : list[str] = cleaned.split()
    i       : int       = 0
    while i < len(tokens):
@@ -508,8 +519,11 @@ def readDebianPackagingInformation() -> dict[str,Any]:
    if (os.path.isfile(debianChangelogName) and
        os.path.isfile(debianControlName) and
        os.path.isfile(debianRulesName)):
+      # Debian Policy 5.6.12: debian_revision contains no hyphens; split at the
+      # last hyphen when present, or parse as a native Debian version otherwise.
       re_debian_version : Final[re.Pattern[str]] = re.compile(
-         r'^([a-zA-Z0-9.+-]+)[ \t]*\((\d+:|)(\d+)\.(\d+)\.(\d+)([a-zA-Z0-9+~.]*)(-|)(\d[a-zA-Z0-9.+~-]*|)\)[ \t]*([a-zA-Z0-9+-]+)[ \t]*;(.*)$'
+         r'^([a-zA-Z0-9.+-]+)[ \t]*\((\d+:|)(\d+)\.(\d+)\.(\d+)'
+         r'(?:([a-zA-Z0-9.+~-]*)-([a-zA-Z0-9.+~]+)|([a-zA-Z0-9.+~]*))\)[ \t]*([a-zA-Z0-9+-]+)[ \t]*;(.*)$'
       )
       re_debian_itp1    : Final[re.Pattern[str]] = re.compile(r'^ * .*ITP.*Closes: #([0-9]+).*$')
       re_debian_itp2    : Final[re.Pattern[str]] = re.compile(r'^ * .*Closes: #([0-9]+).*ITP.*$')
@@ -530,13 +544,16 @@ def readDebianPackagingInformation() -> dict[str,Any]:
             if n == 1:
                match : re.Match[str] | None = re_debian_version.match(line)
                if match is not None:
+                  versionExtra     : str = match.group(6) if (match.group(6) is not None) else (match.group(8) or '')
+                  versionPackaging : str = match.group(7) or ''
+
                   packageInfo['debian_package_name']      = match.group(1)
                   packageInfo['debian_version_prefix']    = match.group(2)
                   packageInfo['debian_version_major']     = int(match.group(3))
                   packageInfo['debian_version_minor']     = int(match.group(4))
                   packageInfo['debian_version_patch']     = int(match.group(5))
-                  packageInfo['debian_version_extra']     = match.group(6)
-                  packageInfo['debian_version_packaging'] = match.group(8)
+                  packageInfo['debian_version_extra']     = versionExtra
+                  packageInfo['debian_version_packaging'] = versionPackaging
                   packageInfo['debian_codename']          = match.group(9)
                   packageInfo['debian_version_string']    = (
                      str(packageInfo['debian_version_major']) + '.' +
@@ -835,6 +852,7 @@ def findSourceTarball(packageInfo : dict[str,Any],
    )
    if not quiet:
       sys.stdout.write('Looking for tarball ' + tarballPattern + ' ... ')
+      sys.stdout.flush()
    tarballs : Final[list[str]] = sorted(
       glob.glob(tarballPattern)   # NOTE: This will also find .tar.xz.asc, etc.!
    )
@@ -913,29 +931,38 @@ def makeSourceTarball(packageInfo        : dict[str,Any],
       if distResult.returncode != 0:
          sys.stderr.write('ERROR: Unable to create source tarball!\n')
          return False
-      sourcePackageInfo = findSourceTarball(packageInfo, quiet = (not skipPackageSigning))
+      sourcePackageInfo = findSourceTarball(packageInfo, quiet = True)
       if sourcePackageInfo is None:
          sys.stderr.write('ERROR: Unable to find source tarball!\n')
          return False
       # The source tarball is new, i.e. an existing signature is obsolete and
-      # must be deleted.
+      # must be deleted before reporting or signing.
       try:
          os.unlink(str(sourcePackageInfo['source_tarball_name']) + '.asc')
       except FileNotFoundError:
          pass
       sourcePackageInfo.pop('source_tarball_signature', None)
+      if skipPackageSigning:
+         sourcePackageInfo = findSourceTarball(packageInfo, quiet = False)
+         if sourcePackageInfo is None:
+            sys.stderr.write('ERROR: Unable to find source tarball!\n')
+            return False
 
    tarballName : str = str(sourcePackageInfo['source_tarball_name'])
-   if summaryFile is not None:
-      summaryFile.write('sourceTarballFile: ' + os.path.abspath(tarballName) + '\n')
+   writeSummaryEntry(summaryFile, 'sourceTarballFile: ' + os.path.abspath(tarballName) + '\n')
 
    # ====== Sign tarball ====================================================
    if not skipPackageSigning:
       if 'source_tarball_signature' in sourcePackageInfo:
          sys.stdout.write('Signature is already there: ' + str(sourcePackageInfo['source_tarball_signature']) + '\n')
       else:
+         gpgSignCommand : list[str]  = [ 'gpg', '--sign', '--armor', '--detach-sign' ]
+         maintainerKey  : str | None = packageInfo.get('packaging_maintainer_key')
+         if (maintainerKey is not None) and (maintainerKey != ''):
+            gpgSignCommand.extend([ '-u', maintainerKey ])
+         gpgSignCommand.append(tarballName)
          signResult : subprocess.CompletedProcess[bytes] = subprocess.run(
-            [ 'gpg', '--sign', '--armor', '--detach-sign', tarballName ],
+            gpgSignCommand,
             check = False
          )
          if signResult.returncode != 0:
@@ -957,8 +984,7 @@ def makeSourceTarball(packageInfo        : dict[str,Any],
          sys.stderr.write('ERROR: Bad signature! Something is wrong!\n')
          return False
 
-      if summaryFile is not None:
-         summaryFile.write('sourceTarballSignatureFile: ' + os.path.abspath(signatureName) + '\n')
+      writeSummaryEntry(summaryFile, 'sourceTarballSignatureFile: ' + os.path.abspath(signatureName) + '\n')
 
    packageInfo.update(sourcePackageInfo)
    return True
@@ -1033,10 +1059,11 @@ def getDebianDscName(packageInfo            : dict[str,Any],
                      debianVersionPackaging : str | None = None) -> str:
    if debianVersionPackaging is None:
       debianVersionPackaging = str(packageInfo['debian_version_packaging'])
+   revPart : str = ('-' + debianVersionPackaging) if debianVersionPackaging != '' else ''
    return (
       str(packageInfo['debian_package_name']) + '_' +
-      str(packageInfo['debian_version_string']) + '-' +
-      debianVersionPackaging + '.dsc'
+      str(packageInfo['debian_version_string']) +
+      revPart + '.dsc'
    )
 
 
@@ -1046,10 +1073,11 @@ def getDebianBuildinfoName(packageInfo            : dict[str,Any],
                            architecture           : str = 'source') -> str:
    if debianVersionPackaging is None:
       debianVersionPackaging = str(packageInfo['debian_version_packaging'])
+   revPart : str = ('-' + debianVersionPackaging) if debianVersionPackaging != '' else ''
    return (
       str(packageInfo['debian_package_name']) + '_' +
-      str(packageInfo['debian_version_string']) + '-' +
-      debianVersionPackaging + '_' +
+      str(packageInfo['debian_version_string']) +
+      revPart + '_' +
       architecture + '.buildinfo'
    )
 
@@ -1060,10 +1088,11 @@ def getDebianChangesName(packageInfo            : dict[str,Any],
                          architecture           : str = 'source') -> str:
    if debianVersionPackaging is None:
       debianVersionPackaging = str(packageInfo['debian_version_packaging'])
+   revPart : str = ('-' + debianVersionPackaging) if debianVersionPackaging != '' else ''
    return (
       str(packageInfo['debian_package_name']) + '_' +
-      str(packageInfo['debian_version_string']) + '-' +
-      debianVersionPackaging + '_' +
+      str(packageInfo['debian_version_string']) +
+      revPart + '_' +
       architecture + '.changes'
    )
 
@@ -1074,10 +1103,11 @@ def getDebianControlTarballName(packageInfo            : dict[str,Any],
                                 extension              : str = 'xz') -> str:
    if debianVersionPackaging is None:
       debianVersionPackaging = str(packageInfo['debian_version_packaging'])
+   revPart : str = ('-' + debianVersionPackaging) if debianVersionPackaging != '' else ''
    return (
       str(packageInfo['debian_package_name']) + '_' +
-      str(packageInfo['debian_version_string']) + '-' +
-      debianVersionPackaging + '.debian.tar.' + extension
+      str(packageInfo['debian_version_string']) +
+      revPart + '.debian.tar.' + extension
    )
 
 
@@ -1145,12 +1175,14 @@ def fetchDebianChangelogAndControl(packageInfo : dict[str,Any],
 
       except urllib.error.HTTPError as e:
          sys.stderr.write('not found (HTTP ' + str(e.code) + ') ... ')
+         sys.stderr.flush()
          if e.code == 404:
             break
          if trial + 1 < maxTrials:
             time.sleep(random.uniform(0, 2 * avgWaitingTime))
       except urllib.error.URLError as e:
          sys.stderr.write('network error (' + str(e.reason) + ') ... ')
+         sys.stderr.flush()
          if trial + 1 < maxTrials:
             time.sleep(random.uniform(0, 2 * avgWaitingTime))
 
@@ -1296,7 +1328,7 @@ def mergeDebianChangelogs(ppaChangelogContents         : Sequence[str],
                           distributorChangelogContents : Sequence[str]) -> list[str]:
 
    # ====== Merge changelogs ================================================
-   re_entry_header : Final[re.Pattern[str]] = re.compile(r'^([a-zA-Z0-9.+-]+ \([0-9a-zA-Z.:~+]+-)')
+   re_entry_header : Final[re.Pattern[str]] = re.compile(r'^([a-zA-Z0-9.+-]+ \([0-9a-zA-Z.:~+-]+-)')
    re_entry_footer : Final[re.Pattern[str]] = re.compile(r'^ -- .*')
    re_empty        : Final[re.Pattern[str]] = re.compile(r'^\S*$')
 
@@ -1432,12 +1464,13 @@ def makeSourceDeb(packageInfo        : dict[str,Any],
       printSubsection('Creating source Debian package for ' + codename)
 
       # ====== Prepare work directory =======================================
-      workdir : str = (
+      revLabel : str = ('-' + debianPkgRev) if debianPkgRev != '' else ''
+      workdir  : str = (
          '/tmp/packaging-' +
          codename + '-' +
          debianPkgName + '-' +
-         debianVerStr + '-' +
-         debianPkgRev
+         debianVerStr +
+         revLabel
       )
       sys.stdout.write('Preparing work directory ' + workdir + ' ...\n')
 
@@ -1480,9 +1513,10 @@ def makeSourceDeb(packageInfo        : dict[str,Any],
       )
 
       # ====== Update changelog =============================================
+      changelogRevPart : str = ('-' + newDebianVersionPackaging) if newDebianVersionPackaging != '' else ''
       changeLogContents[0] = (
          debianPkgName +
-         ' (' + str(packageInfo['debian_version_prefix']) + debianVerStr + '-' + newDebianVersionPackaging + ') ' +
+         ' (' + str(packageInfo['debian_version_prefix']) + debianVerStr + changelogRevPart + ') ' +
          codename + '; ' +
          'urgency=' + str(packageInfo['debian_urgency']) +
          '\n'
@@ -1505,29 +1539,23 @@ def makeSourceDeb(packageInfo        : dict[str,Any],
          changeLogContents = filterDebianChangelog(changeLogContents)
 
          # ------ Update debian/control -------------------------------------
+         distributorVcs : dict[str, str] = { }
          if distributorControlContents is not None:
-            vcsGit     : str | None = None
-            vcsBrowser : str | None = None
             for line in distributorControlContents:
                match : re.Match[str] | None = re_vcs.match(line)
                if match is not None:
-                  if match.group(1) == 'Vcs-Git':
-                     vcsGit = match.group(3)
-                  elif match.group(1) == 'Vcs-Browser':
-                     vcsBrowser = match.group(3)
+                  distributorVcs[match.group(1)] = match.group(3)
 
-            if (vcsGit is not None) or (vcsBrowser is not None):
-               for i in range(0, len(controlContents)):
-                  match = re_vcs.match(controlContents[i])
-                  if match is not None:
-                     if (match.group(1) == 'Vcs-Git') and (vcsGit is not None):
-                        controlContents[i] = 'Vcs-Git: ' + vcsGit + '\n'
-                     elif (match.group(1) == 'Vcs-Browser') and (vcsBrowser is not None):
-                        controlContents[i] = 'Vcs-Browser: ' + vcsBrowser + '\n'
+         updatedControlContents : list[str] = [ ]
+         for line in controlContents:
+            match = re_vcs.match(line)
+            if match is not None:
+               vcsKey : str = match.group(1)
+               if vcsKey in distributorVcs:
+                  updatedControlContents.append(vcsKey + ': ' + distributorVcs[vcsKey] + '\n')
             else:
-               controlContents = [ line for line in controlContents if not re_vcs.match(line) ]
-         else:
-            controlContents = [ line for line in controlContents if not re_vcs.match(line) ]
+               updatedControlContents.append(line)
+         controlContents = updatedControlContents
 
       # ------- Ubuntu ------------------------------------------------------
       else:
@@ -1626,11 +1654,10 @@ def makeSourceDeb(packageInfo        : dict[str,Any],
          shutil.copyfile(workdir + '/' + fileName, fileName)
 
       # ====== Add files to summary =========================================
-      if summaryFile is not None:
-         summaryFile.write('debSourceDscFile: '            + workdir + '/' + dscFileName        + ' ' + codename + '\n')
-         summaryFile.write('debSourceBuildinfoFile: '      + workdir + '/' + buildinfoName      + ' ' + codename + '\n')
-         summaryFile.write('debSourceChangesFile: '        + workdir + '/' + changesName        + ' ' + codename + '\n')
-         summaryFile.write('debSourceControlTarballFile: ' + workdir + '/' + controlTarballName + ' ' + codename + '\n')
+      writeSummaryEntry(summaryFile, 'debSourceDscFile: '            + workdir + '/' + dscFileName        + ' ' + codename + '\n')
+      writeSummaryEntry(summaryFile, 'debSourceBuildinfoFile: '      + workdir + '/' + buildinfoName      + ' ' + codename + '\n')
+      writeSummaryEntry(summaryFile, 'debSourceChangesFile: '        + workdir + '/' + changesName        + ' ' + codename + '\n')
+      writeSummaryEntry(summaryFile, 'debSourceControlTarballFile: ' + workdir + '/' + controlTarballName + ' ' + codename + '\n')
 
    # ====== Print overview ==================================================
    printSection('Debian source package overview')
@@ -1801,8 +1828,7 @@ def buildDeb(packageInfo        : dict[str,Any],
             sys.stderr.write('NOTE: LRC is not installed -> checks skipped!\n')
 
          # ====== Add Changes file to summary ===============================
-         if summaryFile is not None:
-            summaryFile.write('debBuildChangesFile: ' + foundChangesFiles[0] + ' ' + codename + ' ' + buildArchitecture + '\n')
+         writeSummaryEntry(summaryFile, 'debBuildChangesFile: ' + foundChangesFiles[0] + ' ' + codename + ' ' + buildArchitecture + '\n')
 
    return True
 
@@ -1943,8 +1969,7 @@ def makeSourceRPM(packageInfo        : dict[str,Any],
       sys.stderr.write('NOTE: RPM Lint is not installed -> checks skipped!\n')
 
    # ====== Add SRPM file to summary ========================================
-   if summaryFile is not None:
-      summaryFile.write('rpmSourceFile: ' + srpmFile + '\n')
+   writeSummaryEntry(summaryFile, 'rpmSourceFile: ' + srpmFile + '\n')
 
    return True
 
@@ -2030,12 +2055,14 @@ def buildRPM(packageInfo        : dict[str,Any],
 
          # ====== Run mock ==================================================
          try:
-            # NOTE: using old chroot instead of container, to allow running
-            #       mock inside a container!
+            # NOTE:
+            # - --isolation=auto allows running mock inside a container.
+            # - --config-opts=print_main_output=True streams build status/logs
+            #   even when stderr is piped or redirected (non-TTY).
             commands : list[list[str]] = [
-               [ 'mock', '-r', configuration, '--isolation=auto', '--init' ],
-               [ 'mock', '-r', configuration, '--isolation=auto', '--installdeps', srpmFile ],
-               [ 'mock', '-r', configuration, '--isolation=auto', '--rebuild', '--no-clean', srpmFile ]
+               [ 'mock', '-r', configuration, '--isolation=auto', '--config-opts=print_main_output=True', '--init' ],
+               [ 'mock', '-r', configuration, '--isolation=auto', '--config-opts=print_main_output=True', '--installdeps', srpmFile ],
+               [ 'mock', '-r', configuration, '--isolation=auto', '--config-opts=print_main_output=True', '--rebuild', '--no-clean', srpmFile ]
             ]
             for command in commands:
                print(command)
@@ -2095,8 +2122,7 @@ def buildRPM(packageInfo        : dict[str,Any],
                sys.stderr.write('NOTE: RPM Lint is not installed -> checks skipped!\n')
 
             # ====== Add RPM file to summary ================================
-            if summaryFile is not None:
-               summaryFile.write('rpmFile: ' + rpmFile + ' ' + release + ' ' + rpmArchitecture + '\n')
+            writeSummaryEntry(summaryFile, 'rpmFile: ' + rpmFile + ' ' + release + ' ' + rpmArchitecture + '\n')
 
    return True
 
@@ -2108,6 +2134,11 @@ def buildRPM(packageInfo        : dict[str,Any],
 
 # ###### Main ###############################################################
 def main() -> int:
+   if isinstance(sys.stdout, io.TextIOWrapper):
+      sys.stdout.reconfigure(line_buffering = True)
+   if isinstance(sys.stderr, io.TextIOWrapper):
+      sys.stderr.reconfigure(line_buffering = True)
+
    if len(sys.argv) < 2:
       usage(sys.argv[0], 1)
       return 1
@@ -2170,6 +2201,7 @@ def main() -> int:
       return 1
 
    # ====== Read packaging metadata and open summary file ===================
+   _RecordedSummaryEntries.clear()
    packageInfo : dict[str,Any] = readPackagingInformation()
    summaryFile : TextIO | None = None
    if summaryFileName is not None:
