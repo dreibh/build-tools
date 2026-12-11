@@ -9,8 +9,8 @@
 .\"                    https://www.nntb.no/~dreibh/build-tools/
 .\" ===========================================================================
 .\"
-.\" Packaging Scripts
-.\" Copyright (C) 2021-2027 by Thomas Dreibholz
+.\" Build-Tools
+.\" Copyright (C) 2021-2026 by Thomas Dreibholz
 .\"
 .\" This program is free software: you can redistribute it and/or modify
 .\" it under the terms of the GNU General Public License as published by
@@ -28,7 +28,7 @@
 .\" Contact: thomas.dreibholz@gmail.com
 .\"
 .\" ###### Setup ############################################################
-.Dd December 9, 2026
+.Dd December 11, 2026
 .Dt OPTIONS-FROM-MANPAGE 1
 .Os
 .\" ###### Name #############################################################
@@ -51,6 +51,8 @@
 .Ar manpage
 .Nm options-from-manpage
 .Op Fl h | Fl -help
+.Nm options-from-manpage
+.Op Fl v | Fl -version
 .\" ###### Description ######################################################
 .Sh DESCRIPTION
 .Nm
@@ -83,7 +85,7 @@ support when generating
 .Sy usage-c++
 output.
 Adds a
-.Fa "const boost::program_options::options_description& commandLineOptions"
+.Fa "const boost::\:program_options::\:options_description& commandLineOptions"
 parameter to the generated C++
 .Fn usage
 function and streams
@@ -108,18 +110,20 @@ When enabled, generated usage functions invoke
 for the
 .Dq Usage:
 header, text direction checking
-.Pq Dq LTR No vs Dq RTL ,
+.Pq Dq LTR No vs.\& Dq RTL ,
 and the informational documentation footer.
 Surrounding brackets for URLs are protected with Left-to-Right and Right-to-Left marks
 .Pq LRM/RLM
 when an RTL locale is active.
 .It Fl s , Fl -sorted
 Sort command-line options alphabetically per command name, placing short options
-.Pq e.g. Fl a
+.Pq e.g.\& Fl a
 first, followed by long options
-.Pq e.g. Fl -all .
+.Pq e.g.\& Fl -all .
 .It Fl h , Fl -help
 Display a summary of command-line syntax and options, then exit.
+.It Fl v , Fl -version
+Print the program version and exit.
 .El
 .\" ###### Formats ##########################################################
 .Sh FORMATS
@@ -216,9 +220,17 @@ Generate a sorted switch list for command completion:
 .Dl $ options-from-manpage -s -F options-only subnetcalc.1
 .\" ###### See also #########################################################
 .Sh SEE ALSO
-.Xr mdoc 7 ,
+.Xr check-manpage 1 ,
+.Xr gettext 1 ,
 .Xr man 1 ,
-.Xr gettext 1
+.Xr update-usage-from-manpage 1 ,
+.Xr mdoc 7
+.\" ###### Notes ############################################################
+.Sh NOTES
+This program is part of Build-Tools.
+The latest version of Build-Tools can be found on the Build-Tools Homepage
+at
+.Lk https://www.nntb.no/\(tidreibh/build-tools/ "Build-Tools Homepage" .
 .\" ###### Authors ##########################################################
 .Sh AUTHORS
 .An Thomas Dreibholz Aq Mt thomas.dreibholz@gmail.com

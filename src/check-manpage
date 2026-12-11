@@ -11,7 +11,7 @@
 # ===========================================================================
 #
 # Packaging Scripts
-# Copyright (C) 2021-2027 by Thomas Dreibholz
+# Copyright (C) 2021-2026 by Thomas Dreibholz
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -52,18 +52,23 @@ findUtf8Locale()
    if command -v locale >/dev/null 2>&1 ; then
       local availableLocales
       availableLocales="$(locale -a 2>/dev/null || true)"
+      local nl=$'\n'
+      local padded="${nl}${availableLocales}${nl}"
       local candidate
       for candidate in C.UTF-8 C.utf8 en_US.UTF-8 en_US.utf8 ; do
-         if printf '%s\n' "${availableLocales}" | grep -qxF "${candidate}" ; then
+         if [[ "${padded}" == *"${nl}${candidate}${nl}"* ]] ; then
             printf '%s\n' "${candidate}"
             return 0
          fi
       done
-      candidate="$(printf '%s\n' "${availableLocales}" | grep -iE '\.utf-?8$' | head -n 1 || true)"
-      if [ -n "${candidate}" ] ; then
-         printf '%s\n' "${candidate}"
-         return 0
-      fi
+      while IFS= read -r candidate ; do
+         case "${candidate}" in
+            *.UTF-8 | *.utf-8 | *.UTF8 | *.utf8)
+               printf '%s\n' "${candidate}"
+               return 0
+               ;;
+         esac
+      done <<< "${availableLocales}"
    fi
    printf 'C\n'
 }
@@ -72,9 +77,13 @@ findUtf8Locale()
 # ###### Detect available manpage checker backend ###########################
 detectBackend()
 {
-   if command -v man >/dev/null 2>&1 && LC_ALL=C man --help 2>&1 | grep -q -- '--warnings' ; then
-      printf 'man-db\n'
-      return 0
+   if command -v man >/dev/null 2>&1 ; then
+      local manHelp
+      manHelp="$(LC_ALL=C man --help 2>&1 || true)"
+      if [[ "${manHelp}" == *--warnings* ]] ; then
+         printf 'man-db\n'
+         return 0
+      fi
    fi
 
    local groffBin
@@ -248,10 +257,10 @@ if [[ "${BACKEND}" == groff:* ]] ; then
    groffBin="${BACKEND#groff:}"
    BACKEND="groff"
    GROFF_CMD=( "${groffBin}" )
-   if printf '' | "${groffBin}" -k -mandoc -Tutf8 -z >/dev/null 2>&1 ; then
+   if "${groffBin}" -k -mandoc -Tutf8 -z </dev/null >/dev/null 2>&1 ; then
       GROFF_CMD+=( "-k" )
    fi
-   if printf '' | "${groffBin}" -t -mandoc -Tutf8 -z >/dev/null 2>&1 ; then
+   if "${groffBin}" -t -mandoc -Tutf8 -z </dev/null >/dev/null 2>&1 ; then
       GROFF_CMD+=( "-t" )
    fi
    GROFF_CMD+=( "-mandoc" "-mtty-char" "-Tutf8" "-rLL=${WIDTH}n" "-rLT=${WIDTH}n" "-wmac" "-z" )
@@ -290,16 +299,17 @@ while [ $# -gt 0 ] ; do
    cmdStatus=0
    case "${BACKEND}" in
       man-db)
-         LC_ALL="${UTF8_LOCALE}" MANROFFSEQ='' MANWIDTH="${WIDTH}" \
+         LC_ALL="${UTF8_LOCALE}" MANOPT='' MANROFFSEQ='' MANPAGER=cat PAGER=cat MANWIDTH="${WIDTH}" \
             man --warnings -E UTF-8 -l -Tutf8 -Z "${safePath}" \
             >/dev/null 2>"${currentErrFile}" || cmdStatus=$?
          ;;
       groff)
          case "${safePath}" in
             *.gz | *.bz2 | *.xz | *.lzma | *.zst)
-               decompressManpage "${safePath}" | \
-                  LC_ALL="${UTF8_LOCALE}" "${GROFF_CMD[@]}" \
-                  >/dev/null 2>"${currentErrFile}" || cmdStatus=$?
+               {
+                  decompressManpage "${safePath}" | \
+                     LC_ALL="${UTF8_LOCALE}" "${GROFF_CMD[@]}" >/dev/null
+               } 2>"${currentErrFile}" || cmdStatus=$?
                ;;
             *)
                LC_ALL="${UTF8_LOCALE}" "${GROFF_CMD[@]}" "${safePath}" \
@@ -310,12 +320,13 @@ while [ $# -gt 0 ] ; do
       mandoc)
          case "${safePath}" in
             *.bz2 | *.xz | *.lzma | *.zst)
-               decompressManpage "${safePath}" | \
-                  LC_ALL="${UTF8_LOCALE}" mandoc -T utf8 -O "width=${WIDTH}" -W error \
-                  >/dev/null 2>"${currentErrFile}" || cmdStatus=$?
+               {
+                  decompressManpage "${safePath}" | \
+                     LC_ALL="${UTF8_LOCALE}" mandoc -T utf8 -O "width=${WIDTH}" -W warning >/dev/null
+               } 2>"${currentErrFile}" || cmdStatus=$?
                ;;
             *)
-               LC_ALL="${UTF8_LOCALE}" mandoc -T utf8 -O "width=${WIDTH}" -W error "${safePath}" \
+               LC_ALL="${UTF8_LOCALE}" mandoc -T utf8 -O "width=${WIDTH}" -W warning "${safePath}" \
                   >/dev/null 2>"${currentErrFile}" || cmdStatus=$?
                ;;
          esac

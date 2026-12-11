@@ -92,6 +92,36 @@ INSTALL(FILES       check-manpage.bash-completion
         DESTINATION ${CMAKE_INSTALL_DATADIR}/bash-completion/completions
         RENAME      check-manpage)
 
+CONFIGURE_FILE(run-cmake-lint run-cmake-lint.versioned @ONLY)
+SET_PROPERTY(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES run-cmake-lint.versioned)
+INSTALL(PROGRAMS    ${CMAKE_CURRENT_BINARY_DIR}/run-cmake-lint.versioned
+        DESTINATION ${CMAKE_INSTALL_BINDIR}
+        RENAME      run-cmake-lint)
+# INSTALL(FILES       run-cmake-lint.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
+# INSTALL(FILES       run-cmake-lint.bash-completion
+#         DESTINATION ${CMAKE_INSTALL_DATADIR}/bash-completion/completions
+#         RENAME      run-cmake-lint)
+
+CONFIGURE_FILE(run-mypy run-mypy.versioned @ONLY)
+SET_PROPERTY(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES run-mypy.versioned)
+INSTALL(PROGRAMS    ${CMAKE_CURRENT_BINARY_DIR}/run-mypy.versioned
+        DESTINATION ${CMAKE_INSTALL_BINDIR}
+        RENAME      run-mypy)
+INSTALL(FILES       run-mypy.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
+INSTALL(FILES       run-mypy.bash-completion
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/bash-completion/completions
+        RENAME      run-mypy)
+
+CONFIGURE_FILE(run-shellcheck run-shellcheck.versioned @ONLY)
+SET_PROPERTY(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES run-shellcheck.versioned)
+INSTALL(PROGRAMS    ${CMAKE_CURRENT_BINARY_DIR}/run-shellcheck.versioned
+        DESTINATION ${CMAKE_INSTALL_BINDIR}
+        RENAME      run-shellcheck)
+INSTALL(FILES       run-shellcheck.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
+INSTALL(FILES       run-shellcheck.bash-completion
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/bash-completion/completions
+        RENAME      run-shellcheck)
+
 CONFIGURE_FILE(shebangfix shebangfix.versioned @ONLY)
 SET_PROPERTY(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES shebangfix.versioned)
 INSTALL(PROGRAMS    ${CMAKE_CURRENT_BINARY_DIR}/shebangfix.versioned

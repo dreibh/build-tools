@@ -30,15 +30,19 @@
 
 """Extract and format options and program names from an mdoc manpage file."""
 
-from __future__ import annotations
+import sys
+
+if sys.version_info < (3, 12):
+   sys.stderr.write(f"ERROR: {sys.argv[0]} requires Python 3.12 or later!\n")
+   sys.exit(1)
 
 import argparse
-import os
-import re
-import sys
+from collections.abc import Sequence
 from dataclasses import dataclass
+import os
 from pathlib import Path
-from typing import Final, Sequence, TextIO
+import re
+from typing import Final, TextIO, TypeAlias
 
 
 opPattern: Final[re.Pattern[str]]        = re.compile(r"^\.Op(?:\s+(.*))?$")
@@ -305,6 +309,13 @@ rInfoTranslatorsComment: Final[tuple[str, ...]] = (
 )
 
 
+# ###### Version ############################################################
+def version() -> None:
+   sys.stdout.write("options-from-manpage @PROJECT_VERSION_MAJOR@.@PROJECT_VERSION_MINOR@.@PROJECT_VERSION_PATCH@\n")
+   sys.exit(0)
+
+
+# ------ BEGIN-OF-USAGE-BLOCK ------
 # ###### Usage ##############################################################
 def usage(program : str, exitCode : int = 0) -> None:
    header     : Final[str]    = "\x1b[4m"
@@ -329,13 +340,16 @@ def usage(program : str, exitCode : int = 0) -> None:
       f"\t{arg}manpage{reset}\n"
       f"{cmd}{program}{reset}\n"
       f"\t{syn}[{reset}{opt}-h{reset} {syn}|{reset} {opt}--help{reset}{syn}]{reset}\n"
+      f"{cmd}{program}{reset}\n"
+      f"\t{syn}[{reset}{opt}-v{reset} {syn}|{reset} {opt}--version{reset}{syn}]{reset}\n"
       f"\n"
       f"{'For further information, see the man page for {0}, read the documentation at {1}, examine the source code at {2}, or consult your favourite LLM.'.format(manpage, homepage, repository)}\n"
    )
    sys.exit(exitCode)
+# ------ END-OF-USAGE-BLOCK ------
 
 
-@dataclass(frozen = True)
+@dataclass(frozen = True, slots = True)
 class CommandEntry:
    """Represents a program name or section header (.Nm / .Sy) with optional leading arguments."""
 
@@ -344,7 +358,7 @@ class CommandEntry:
    macroArgs: str = ""
 
 
-@dataclass(frozen = True)
+@dataclass(frozen = True, slots = True)
 class OptionEntry:
    """Represents a .Op macro occurrence with formatted option text."""
 
@@ -353,7 +367,7 @@ class OptionEntry:
    macroText:   str
 
 
-@dataclass(frozen = True)
+@dataclass(frozen = True, slots = True)
 class ArgumentEntry:
    """Represents trailing operands following options (e.g. -- command [argument ...])."""
 
@@ -361,7 +375,7 @@ class ArgumentEntry:
    macroText: str
 
 
-Entry = CommandEntry | OptionEntry | ArgumentEntry
+Entry: TypeAlias = CommandEntry | OptionEntry | ArgumentEntry
 
 
 # ###### Clean mdoc escape sequences ########################################
@@ -704,9 +718,9 @@ def parseManpage(filePath: Path) -> tuple[list[Entry], str]:
       lines: Final[list[str]] = stream.readlines()
 
    hasSynopsisSection: Final[bool] = any(
-      bool(m and m.group(1) and m.group(1).strip() == "SYNOPSIS")
+      (m := shPattern.match(line.rstrip("\r\n"))) is not None
+      and (m.group(1) or "").strip() == "SYNOPSIS"
       for line in lines
-      for m in [shPattern.match(line.rstrip("\r\n"))]
    )
    inSynopsis: bool                = not hasSynopsisSection
 
@@ -778,7 +792,7 @@ def parseManpage(filePath: Path) -> tuple[list[Entry], str]:
          noContent: str      = cleanMdocEscapes(noMatch.group(2) or "")
          noTokens: list[str] = noContent.split()
          if noTokens:
-            tokensToParse: list[str] = [macroType] + noTokens
+            tokensToParse: list[str] = [macroType, *noTokens]
             extraArgs: str  = parseTokens(
                tokensToParse, includeArgs = True, useStyles = True
             )
@@ -1549,10 +1563,12 @@ def renderOutput(
       tagComment: Final[str] = (
          "#" if fmt in ("usage-shell", "usage-bash", "usage-perl", "usage-pl", "usage-python", "usage-py", "usage-r", "usage-R") else "//"
       )
+      beginTag: Final[str] = "BEGIN-OF-" + "USAGE-BLOCK"
+      endTag: Final[str]   = "END-OF-" + "USAGE-BLOCK"
       return (
-         f"{tagComment} ------ BEGIN-OF-USAGE-BLOCK ------\n"
+         f"{tagComment} ------ {beginTag} ------\n"
          f"{result}\n"
-         f"{tagComment} ------ END-OF-USAGE-BLOCK ------"
+         f"{tagComment} ------ {endTag} ------"
       )
 
    return result
@@ -1623,6 +1639,13 @@ def buildParser() -> argparse.ArgumentParser:
       default = False,
       help    = "Display command-line syntax and option summary, then exit."
    )
+   parser.add_argument(
+      "-v", "--version",
+      dest    = "version",
+      action  = "store_true",
+      default = False,
+      help    = "Print program version and exit."
+   )
    return parser
 
 
@@ -1631,31 +1654,48 @@ def main(argv: Sequence[str] | None = None) -> int:
    parser: Final[argparse.ArgumentParser] = buildParser()
    args: Final[argparse.Namespace]        = parser.parse_args(argv)
 
-   if args.help:
+   if bool(args.help):
       usage(sys.argv[0], 0)
+      return 0
 
-   if args.manpage is None:
+   if bool(args.version):
+      version()
+      return 0
+
+   rawManpage: Final[object] = args.manpage
+   if rawManpage is None:
       sys.stderr.write("ERROR: Missing manpage argument!\n\n")
       usage(sys.argv[0], 1)
+      return 1
+   if not isinstance(rawManpage, Path):
+      sys.stderr.write(f"ERROR: Invalid manpage path: '{rawManpage}'\n")
+      return 1
+   manpage: Final[Path] = rawManpage
 
-   if not args.manpage.is_file():
-      sys.stderr.write(f"ERROR: File not found: '{args.manpage}'\n")
+   if not manpage.is_file():
+      sys.stderr.write(f"ERROR: File not found: '{manpage}'\n")
       return 1
 
+   isSorted: Final[bool]      = bool(args.isSorted)
+   outputFormat: Final[str]   = str(args.format)
+   withGettext: Final[bool]   = bool(args.withGettext)
+   withBlockTags: Final[bool] = bool(args.withBlockTags)
+   withBoost: Final[bool]     = bool(args.withBoost)
+
    try:
-      rawEntries, firstProgramName = parseManpage(args.manpage)
+      rawEntries, firstProgramName = parseManpage(manpage)
       entries: Final[Sequence[Entry]] = (
-         sortEntries(rawEntries) if args.isSorted else rawEntries
+         sortEntries(rawEntries) if isSorted else rawEntries
       )
 
       output: Final[str] = renderOutput(
          entries,
          firstProgramName = firstProgramName,
-         outputFormat     = args.format,
-         withGettext      = args.withGettext,
-         withBlockTags    = args.withBlockTags,
-         isSorted         = args.isSorted,
-         withBoost        = args.withBoost,
+         outputFormat     = outputFormat,
+         withGettext      = withGettext,
+         withBlockTags    = withBlockTags,
+         isSorted         = isSorted,
+         withBoost        = withBoost,
       )
       if output:
          print(output)

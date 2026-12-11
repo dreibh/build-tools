@@ -11,7 +11,7 @@
 # ===========================================================================
 #
 # Run CMake-LINT
-# Copyright (C) 2024-2027 by Thomas Dreibholz
+# Copyright (C) 2024-2026 by Thomas Dreibholz
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -32,6 +32,221 @@
 set -euo pipefail
 
 
-echo -e "\x1b[34mRunning cmake-lint ...\x1b[0m"
-find . -name CMakeLists.txt -exec cmake-lint {} --suppress-decorations --disabled-codes C0307 C0301 C0113 C0103 C0305 \;
-echo -e "\x1b[34mDone!\x1b[0m"
+# ###### Version ############################################################
+version () {
+   echo "run-cmake-lint @PROJECT_VERSION_MAJOR@.@PROJECT_VERSION_MINOR@.@PROJECT_VERSION_PATCH@"
+   exit 0
+}
+
+
+# ------ BEGIN-OF-USAGE-BLOCK ------
+# ###### Usage ##############################################################
+usage () {
+   local program="$1"
+   local exitCode="$2"
+   local header=$'\x1b[4m'
+   local cmd=$'\x1b[1m'
+   local opt=$'\x1b[1m'
+   local arg=$'\x1b[4m'
+   local syn=$'\x1b[1m'
+   local reset=$'\x1b[0m'
+   local progname="${program##*/}"
+   local manpage="${cmd}${progname%.*}${reset}"
+   local homepage=$'[\x1b[1m\x1b]8;;@PROJECT_HOMEPAGE_URL@\a@PROJECT_HOMEPAGE_URL@\a\x1b]8;;\a\x1b[0m]'
+   local repository=$'[\x1b[1m\x1b]8;;@PROJECT_SOURCE_URL@\a@PROJECT_SOURCE_URL@\a\x1b]8;;\a\x1b[0m]'
+   cat >&2 <<EOF
+${header}Usage:${reset}
+${cmd}${program}${reset}
+	${syn}[${reset}${opt}-c${reset} ${arg}executable${reset} ${syn}|${reset} ${opt}--cmake-lint${reset} ${arg}executable${reset}${syn}]${reset}
+	${syn}[${reset}${opt}-k${reset} ${syn}|${reset} ${opt}--keep-going${reset}${syn}]${reset}
+	${syn}[${reset}${opt}-q${reset} ${syn}|${reset} ${opt}--quiet${reset}${syn}]${reset}
+	${syn}[${reset}${arg}path${reset} ...${syn}]${reset}
+${cmd}${program}${reset}
+	${syn}[${reset}${opt}-h${reset} ${syn}|${reset} ${opt}--help${reset}${syn}]${reset}
+${cmd}${program}${reset}
+	${syn}[${reset}${opt}-v${reset} ${syn}|${reset} ${opt}--version${reset}${syn}]${reset}
+
+EOF
+   printf >&2 "For further information, see the man page for %s, read the documentation at %s, examine the source code at %s, or consult your favourite LLM.\n" \
+      "${manpage}" "${homepage}" "${repository}"
+   exit "${exitCode}"
+}
+# ------ END-OF-USAGE-BLOCK ------
+
+
+
+# ###### Main program #######################################################
+
+# ====== Handle arguments ===================================================
+UNAME="$(uname)"
+case "${UNAME}" in
+   FreeBSD)
+      GETOPT="$(PATH="/usr/local/bin:${PATH}" command -v getopt || true)"
+      ;;
+   NetBSD)
+      GETOPT="$(PATH="/usr/pkg/bin:${PATH}" command -v getopt || true)"
+      ;;
+   OpenBSD)
+      GETOPT="$(command -v gnugetopt || true)"
+      ;;
+   SunOS)
+      GETOPT="$(PATH="/usr/gnu/bin:${PATH}" command -v getopt || true)"
+      ;;
+   Darwin)
+      GETOPT="$(env PATH="/opt/homebrew/opt/gnu-getopt/bin:/usr/local/opt/gnu-getopt/bin:/opt/local/bin:${PATH}" command -v getopt || true)"
+      ;;
+   *)
+      GETOPT="$(command -v getopt || true)"
+      ;;
+esac
+getoptStatus=0
+if [ -n "${GETOPT}" ] ; then
+   "${GETOPT}" -T >/dev/null 2>&1 || getoptStatus=$?
+fi
+if [ -z "${GETOPT}" ] || [ "${getoptStatus}" -ne 4 ] ; then
+   echo >&2 "ERROR: Enhanced/GNU getopt is required!"
+   exit 1
+fi
+
+if ! options="$("${GETOPT}" \
+   -o hvkqc: \
+   --long help,version,keep-going,quiet,cmake-lint: \
+   -a -- "$@")" ; then
+   usage "$0" 1
+fi
+
+CMAKE_LINT_OPT=""
+KEEP_GOING=0
+QUIET=0
+
+eval set -- "${options}"
+while [ $# -gt 0 ] ; do
+   case "$1" in
+      -h | --help)
+         usage "$0" 0
+         ;;
+      -v | --version)
+         version
+         ;;
+      -c | --cmake-lint)
+         if [ -z "$2" ] ; then
+            echo >&2 "ERROR: --cmake-lint requires a non-empty executable path or name!"
+            usage "$0" 1
+         fi
+         CMAKE_LINT_OPT="$2"
+         shift
+         ;;
+      -k | --keep-going)
+         KEEP_GOING=1
+         ;;
+      -q | --quiet)
+         QUIET=1
+         ;;
+      --)
+         shift
+         break
+         ;;
+   esac
+   shift
+done
+
+
+# ====== Check required tools ===============================================
+if [ -n "${CMAKE_LINT_OPT}" ] ; then
+   if [[ "${CMAKE_LINT_OPT}" == */* ]] ; then
+      CMAKE_LINT="${CMAKE_LINT_OPT}"
+   else
+      CMAKE_LINT="$(command -v "${CMAKE_LINT_OPT}" || true)"
+   fi
+else
+   CMAKE_LINT="$(command -v cmake-lint || true)"
+fi
+if [ -z "${CMAKE_LINT}" ] || [ -d "${CMAKE_LINT}" ] || [ ! -x "${CMAKE_LINT}" ] ; then
+   echo >&2 "ERROR: CMake-Lint (cmake-lint) is not installed! Try:"
+   echo >&2 " * Ubuntu/Debian: pip install --break-system-packages cmakelint  # or via pipx/venv"
+   echo >&2 " * Fedora:        sudo dnf install -y cmakelint"
+   echo >&2 " * Other:         pip install cmakelint"
+   exit 1
+fi
+if [ "${QUIET}" -eq 0 ] ; then
+   echo "CMake-Lint: ${CMAKE_LINT}"
+fi
+
+
+# ====== Discover CMakeLists.txt files ======================================
+if [ $# -eq 0 ] ; then
+   targets=( "." )
+else
+   targets=( "$@" )
+fi
+
+rawFiles=()
+for target in "${targets[@]}" ; do
+   if [ ! -e "${target}" ] ; then
+      echo >&2 "ERROR: Path not found: ${target}!"
+      exit 1
+   fi
+   if [ -f "${target}" ] ; then
+      if [ -r "${target}" ] ; then
+         rawFiles+=( "${target}" )
+      else
+         echo >&2 "WARNING: Skipping unreadable file: ${target}"
+      fi
+   elif [ -d "${target}" ] ; then
+      while IFS= read -r candidate ; do
+         if [ -n "${candidate}" ] && [ -r "${candidate}" ] ; then
+            rawFiles+=( "${candidate}" )
+         fi
+      done < <(
+         find "${target}" \
+            \( ! -name '.' ! -name '..' -name '.*' -type d -prune \) \
+            -o -type f -name 'CMakeLists.txt' -print | LC_ALL=C sort
+      )
+   else
+      echo >&2 "WARNING: Skipping non-regular path: ${target}"
+   fi
+done
+
+cmakeFiles=()
+if [ "${#rawFiles[@]}" -gt 0 ] ; then
+   while IFS= read -r file ; do
+      if [ -n "${file}" ] ; then
+         cmakeFiles+=( "${file}" )
+      fi
+   done < <(printf '%s\n' "${rawFiles[@]}" | awk '!seen[$0]++')
+fi
+
+
+# ====== Run cmake-lint =====================================================
+if [ "${#cmakeFiles[@]}" -eq 0 ] ; then
+   if [ "${QUIET}" -eq 0 ] ; then
+      echo "No CMakeLists.txt files found."
+   fi
+   exit 0
+fi
+
+cmakeLintArgs=(
+   --suppress-decorations
+   --disabled-codes C0307 C0301 C0113 C0103 C0305
+)
+
+failedCount=0
+for cmakeFile in "${cmakeFiles[@]}" ; do
+   if [ "${QUIET}" -eq 0 ] ; then
+      printf '\x1b[34mChecking %s ...\x1b[0m\n' "${cmakeFile}"
+   fi
+   if ! "${CMAKE_LINT}" "${cmakeFile}" "${cmakeLintArgs[@]}" ; then
+      failedCount=$((failedCount + 1))
+      if [ "${KEEP_GOING}" -eq 0 ] ; then
+         exit 1
+      fi
+   fi
+done
+
+if [ "${failedCount}" -gt 0 ] ; then
+   exit 1
+fi
+
+if [ "${QUIET}" -eq 0 ] ; then
+   echo -e "\x1b[34mDone!\x1b[0m"
+fi
