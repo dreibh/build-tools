@@ -109,8 +109,8 @@ Requires: (man-db or man or groff-base or groff or mandoc)
 Requires: bash
 Requires: diffutils
 Requires: python3 >= 3.9
-Requires: td-print-utf8
-Requires: td-text-block
+Requires: td-system-tools-print-utf8
+Requires: td-system-tools-text-block
 Requires: util-linux
 Recommends: make
 Recommends: td-build-tool = %{version}-%{release}
