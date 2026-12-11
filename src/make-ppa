@@ -11,7 +11,7 @@
 # ===========================================================================
 #
 # Packaging Scripts
-# Copyright (C) 2002-2027 by Thomas Dreibholz
+# Copyright (C) 2002-2026 by Thomas Dreibholz
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -32,123 +32,443 @@
 set -euo pipefail
 
 
-# These are the supported distributions by Ubuntu Launchpad and Debian Mentors:
-DPUT_DISTRIBUTIONS="
-   trusty
-   $(ubuntu-distro-info --supported)
-   $(ubuntu-distro-info --supported-esm)
-   $(ubuntu-distro-info --devel 2>/dev/null || echo "stonking")
-   unstable
-"
+# Default upload targets:
+DPUT_TARGET_DEBIAN="mentors"
+DPUT_TARGET_UBUNTU="ppa"
+DPUT_TARGET_COPR="ppa"
 
+DEB_SUMMARY_FILE=""
+RPM_SUMMARY_FILE=""
+
+
+# ###### Clean up temporary summary files ###################################
+cleanup()
+{
+   if [ -n "${DEB_SUMMARY_FILE}" ] && [ -e "${DEB_SUMMARY_FILE}" ] ; then
+      rm -f "${DEB_SUMMARY_FILE}"
+   fi
+   if [ -n "${RPM_SUMMARY_FILE}" ] && [ -e "${RPM_SUMMARY_FILE}" ] ; then
+      rm -f "${RPM_SUMMARY_FILE}"
+   fi
+}
+
+
+# ###### Check whether a codename belongs to Debian #########################
+isDebianCodename()
+{
+   local codename="$1"
+   local debianList="$2"
+
+   case "${codename}" in
+      unstable | experimental | testing | stable | oldstable | *-backports | *-backports-sloppy)
+         return 0
+         ;;
+   esac
+   if [ -n "${debianList}" ] && printf '%s\n' "${debianList}" | grep -qxF "${codename}" ; then
+      return 0
+   fi
+   return 1
+}
+
+
+# ###### Version ############################################################
+version () {
+   echo "make-ppa @PROJECT_VERSION_MAJOR@.@PROJECT_VERSION_MINOR@.@PROJECT_VERSION_PATCH@"
+   exit 0
+}
+
+
+# ------ BEGIN-OF-USAGE-BLOCK ------
+# ###### Usage ##############################################################
+usage () {
+   local program="$1"
+   local exitCode="$2"
+   local header=$'\x1b[4m'
+   local cmd=$'\x1b[1m'
+   local opt=$'\x1b[1m'
+   local arg=$'\x1b[4m'
+   local syn=$'\x1b[1m'
+   local reset=$'\x1b[0m'
+   local progname="${program##*/}"
+   local manpage="${cmd}${progname%.*}${reset}"
+   local homepage=$'[\x1b[1m\x1b]8;;@PROJECT_HOMEPAGE_URL@\a@PROJECT_HOMEPAGE_URL@\a\x1b]8;;\a\x1b[0m]'
+   local repository=$'[\x1b[1m\x1b]8;;@PROJECT_SOURCE_URL@\a@PROJECT_SOURCE_URL@\a\x1b]8;;\a\x1b[0m]'
+   cat >&2 <<EOF
+${header}Usage:${reset}
+${cmd}${program}${reset}
+	${syn}[${reset}${opt}-n${reset} ${syn}|${reset} ${opt}--dry-run${reset}${syn}]${reset}
+	${syn}[${reset}${opt}-s${reset} ${syn}|${reset} ${opt}--skip-signing${reset}${syn}]${reset}
+	${syn}[${reset}${opt}--dput-target-debian${reset} ${arg}target${reset}${syn}]${reset}
+	${syn}[${reset}${opt}--dput-target-ubuntu${reset} ${arg}target${reset}${syn}]${reset}
+	${syn}[${reset}${opt}--dput-target-copr${reset} ${arg}target${reset}${syn}]${reset}
+	${syn}[${reset}${opt}dput${reset}${syn}]${reset}
+	${syn}[${reset}${opt}copr${reset}${syn}]${reset}
+	${syn}[${reset}${opt}all${reset}${syn}]${reset}
+${cmd}${program}${reset}
+	${syn}[${reset}${opt}-h${reset} ${syn}|${reset} ${opt}--help${reset}${syn}]${reset}
+${cmd}${program}${reset}
+	${syn}[${reset}${opt}-v${reset} ${syn}|${reset} ${opt}--version${reset}${syn}]${reset}
+
+EOF
+   printf >&2 "For further information, see the man page for %s, read the documentation at %s, examine the source code at %s, or consult your favourite LLM.\n" \
+      "${manpage}" "${homepage}" "${repository}"
+   exit "${exitCode}"
+}
+# ------ END-OF-USAGE-BLOCK ------
+
+
+
+# ###### Main program #######################################################
+trap cleanup EXIT
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 143' TERM
 
 # ====== Handle arguments ===================================================
+UNAME="$(uname)"
+case "${UNAME}" in
+   FreeBSD)
+      GETOPT="$(PATH="/usr/local/bin:${PATH}" command -v getopt || true)"
+      ;;
+   NetBSD)
+      GETOPT="$(PATH="/usr/pkg/bin:${PATH}" command -v getopt || true)"
+      ;;
+   OpenBSD)
+      GETOPT="$(command -v gnugetopt || true)"
+      ;;
+   SunOS)
+      GETOPT="$(PATH="/usr/gnu/bin:${PATH}" command -v getopt || true)"
+      ;;
+   Darwin)
+      GETOPT="$(env PATH="/opt/homebrew/opt/gnu-getopt/bin:/usr/local/opt/gnu-getopt/bin:/opt/local/bin:${PATH}" command -v getopt || true)"
+      ;;
+   *)
+      GETOPT="$(command -v getopt || true)"
+      ;;
+esac
+getoptStatus=0
+if [ -n "${GETOPT}" ] ; then
+   "${GETOPT}" -T >/dev/null 2>&1 || getoptStatus=$?
+fi
+if [ -z "${GETOPT}" ] || [ "${getoptStatus}" -ne 4 ] ; then
+   echo >&2 "ERROR: Enhanced/GNU getopt is required!"
+   exit 1
+fi
+
+if ! options="$("${GETOPT}" \
+   -o hvns \
+   --long help,version,dry-run,skip-signing,dput-target-debian:,dput-target-ubuntu:,dput-target-copr: \
+   -a -- "$@")" ; then
+   usage "$0" 1
+fi
+
 COPR=0
 DPUT=0
+EXPLICIT_COPR=0
+EXPLICIT_DPUT=0
+DRY_RUN=0
+SKIP_SIGNING=0
+cliDputTargetDebian=""
+cliDputTargetUbuntu=""
+cliDputTargetCopr=""
+
+eval set -- "${options}"
 while [ $# -gt 0 ] ; do
-   if [ "$1" == "dput" ] ; then
-      DPUT=1
-   elif [ "$1" == "copr" ] ; then
-      COPR=1
-   elif [ "$1" == "all" ] ; then
-      DPUT=1
-      COPR=1
-   else
-      echo >&2 "Usage: $0 [dput] [copr] [all]"
-      exit 1
-   fi
+   case "$1" in
+      -h | --help)
+         usage "$0" 0
+         ;;
+      -v | --version)
+         version
+         ;;
+      -n | --dry-run)
+         DRY_RUN=1
+         ;;
+      -s | --skip-signing)
+         SKIP_SIGNING=1
+         ;;
+      --dput-target-debian)
+         if [ -z "$2" ] ; then
+            echo >&2 "ERROR: --dput-target-debian requires a non-empty target!"
+            usage "$0" 1
+         fi
+         DPUT_TARGET_DEBIAN="$2"
+         cliDputTargetDebian="$2"
+         shift
+         ;;
+      --dput-target-ubuntu)
+         if [ -z "$2" ] ; then
+            echo >&2 "ERROR: --dput-target-ubuntu requires a non-empty target!"
+            usage "$0" 1
+         fi
+         DPUT_TARGET_UBUNTU="$2"
+         cliDputTargetUbuntu="$2"
+         shift
+         ;;
+      --dput-target-copr)
+         if [ -z "$2" ] ; then
+            echo >&2 "ERROR: --dput-target-copr requires a non-empty target!"
+            usage "$0" 1
+         fi
+         DPUT_TARGET_COPR="$2"
+         cliDputTargetCopr="$2"
+         shift
+         ;;
+      --)
+         shift
+         break
+         ;;
+   esac
    shift
 done
 
-DIRNAME="$(dirname "$0")"
-DPUT_DISTRIBUTIONS="$(echo "${DPUT_DISTRIBUTIONS}" | xargs -n1 | sort -u)"
-if [ ${DPUT} -eq 0 ] && [ ${COPR} -eq 0 ] ; then
-   COPR=1
+while [ $# -gt 0 ] ; do
+   case "$1" in
+      dput)
+         DPUT=1
+         EXPLICIT_DPUT=1
+         ;;
+      copr)
+         COPR=1
+         EXPLICIT_COPR=1
+         ;;
+      all)
+         DPUT=1
+         COPR=1
+         ;;
+      *)
+         echo >&2 "ERROR: Invalid argument '$1'!"
+         usage "$0" 1
+         ;;
+   esac
+   shift
+done
+
+if [ "${DPUT}" -eq 0 ] && [ "${COPR}" -eq 0 ] ; then
    DPUT=1
+   COPR=1
 fi
-if [ ! -e debian/ ] ; then
+
+
+# ====== Locate build-tool and detect project packaging =====================
+DIRNAME="$(cd "$(dirname "$0")" && pwd)"
+if [ -x "${DIRNAME}/build-tool" ] ; then
+   BUILD_TOOL="${DIRNAME}/build-tool"
+elif command -v build-tool >/dev/null 2>&1 ; then
+   BUILD_TOOL="$(command -v build-tool)"
+else
+   echo >&2 "ERROR: build-tool executable not found!"
+   exit 1
+fi
+
+hasSpecFile=0
+if [ -d packaging ] && [ -n "$(find packaging -mindepth 1 -maxdepth 1 -name '*.spec' -print -quit 2>/dev/null)" ] ; then
+   hasSpecFile=1
+fi
+
+if [ ! -d debian ] ; then
+   if [ "${EXPLICIT_DPUT}" -ne 0 ] ; then
+      echo >&2 "ERROR: debian/ directory not found!"
+      exit 1
+   fi
    DPUT=0
 fi
-if [ "$(find packaging -mindepth 1 -maxdepth 1 -name "*.spec")" == "" ] ; then
+
+if [ "${hasSpecFile}" -eq 0 ] ; then
+   if [ "${EXPLICIT_COPR}" -ne 0 ] ; then
+      echo >&2 "ERROR: No packaging/*.spec file found!"
+      exit 1
+   fi
    COPR=0
 fi
-COPR_CLI="$(command -v copr-cli)"
-if [ ${COPR} -ne 0 ] ; then
-   if [ "${COPR_CLI}" == "" ] ; then
+
+if [ "${DPUT}" -eq 0 ] && [ "${COPR}" -eq 0 ] ; then
+   echo >&2 "ERROR: Neither debian/ nor packaging/*.spec found in $(pwd)!"
+   exit 1
+fi
+
+
+# ====== Read packaging.conf and run pre-flight tool checks =================
+if [ ! -f ./packaging.conf ] ; then
+   echo >&2 "ERROR: ./packaging.conf not found!"
+   exit 1
+fi
+# shellcheck disable=SC1091
+. ./packaging.conf
+if [ -n "${cliDputTargetDebian}" ] ; then
+   DPUT_TARGET_DEBIAN="${cliDputTargetDebian}"
+fi
+if [ -n "${cliDputTargetUbuntu}" ] ; then
+   DPUT_TARGET_UBUNTU="${cliDputTargetUbuntu}"
+fi
+if [ -n "${cliDputTargetCopr}" ] ; then
+   DPUT_TARGET_COPR="${cliDputTargetCopr}"
+fi
+
+if [ "${DPUT}" -ne 0 ] ; then
+   if [ -z "${DPUT_TARGET_DEBIAN}" ] || [ -z "${DPUT_TARGET_UBUNTU}" ] ; then
+      echo >&2 "ERROR: DPUT_TARGET_DEBIAN and DPUT_TARGET_UBUNTU must not be empty!"
+      exit 1
+   fi
+   if [ -z "${NOT_TARGET_DISTRIBUTIONS+x}" ] ; then
+      echo >&2 "ERROR: Define NOT_TARGET_DISTRIBUTIONS in packaging.conf!"
+      exit 1
+   fi
+   if ! command -v ubuntu-distro-info >/dev/null 2>&1 ; then
+      echo >&2 "ERROR: ubuntu-distro-info not found (install distro-info)!"
+      exit 1
+   fi
+   if [ "${DRY_RUN}" -eq 0 ] && ! command -v dput >/dev/null 2>&1 ; then
+      echo >&2 "ERROR: dput not found!"
+      exit 1
+   fi
+fi
+
+COPR_CLI=""
+if [ "${COPR}" -ne 0 ] ; then
+   if [ -z "${DPUT_TARGET_COPR}" ] ; then
+      echo >&2 "ERROR: DPUT_TARGET_COPR must not be empty!"
+      exit 1
+   fi
+   COPR_CLI="$(command -v copr-cli || true)"
+   if [ "${DRY_RUN}" -eq 0 ] && [ -z "${COPR_CLI}" ] ; then
       echo >&2 "ERROR: copr-cli not found!"
       exit 1
    fi
 fi
 
+
 # ====== Build Ubuntu/Debian source packages ================================
-if [ ${DPUT} -ne 0 ] ; then
-   # shellcheck disable=SC1091
-   . ./packaging.conf
-   if [ "${NOT_TARGET_DISTRIBUTIONS}" == "" ] ; then
-      echo >&2 "ERROR: Define NOT_TARGET_DISTRIBUTIONS in packaging.conf!"
-      exit 1
+if [ "${DPUT}" -ne 0 ] ; then
+   # These are the distributions supported by Ubuntu Launchpad and Debian Mentors:
+   rawDistributions=(
+      "trusty"
+      "unstable"
+   )
+   while IFS= read -r dist ; do
+      [ -n "${dist}" ] && rawDistributions+=( "${dist}" )
+   done < <(ubuntu-distro-info --supported)
+   while IFS= read -r dist ; do
+      [ -n "${dist}" ] && rawDistributions+=( "${dist}" )
+   done < <(ubuntu-distro-info --supported-esm 2>/dev/null || true)
+   develDist="$(ubuntu-distro-info --devel 2>/dev/null || true)"
+   if [ -n "${develDist}" ] ; then
+      rawDistributions+=( "${develDist}" )
    fi
-   buildForDistributions=""
-   for dputDistribution in ${DPUT_DISTRIBUTIONS} ; do
+
+   dputDistributions=()
+   while IFS= read -r dist ; do
+      [ -n "${dist}" ] && dputDistributions+=( "${dist}" )
+   done < <(printf '%s\n' "${rawDistributions[@]}" | sort -u)
+
+   notTargetDistributions=()
+   while IFS= read -r dist ; do
+      if [ -n "${dist}" ] ; then
+         notTargetDistributions+=( "${dist}" )
+      fi
+   done < <(printf '%s\n' "${NOT_TARGET_DISTRIBUTIONS}" | tr '[:space:]' '\n')
+
+   buildForDistributions=()
+   for dputDistribution in "${dputDistributions[@]}" ; do
       notATarget=0
-      for notTargetDistribution in ${NOT_TARGET_DISTRIBUTIONS} ; do
-         if [ "${notTargetDistribution}" == "${dputDistribution}" ] ; then
-            notATarget=1
-            break
-         fi
-      done
-      if [ $notATarget -eq 0 ] ; then
-         if [ "${buildForDistributions}" == "" ] ; then
-            buildForDistributions="${dputDistribution}"
-         else
-            buildForDistributions="${buildForDistributions} ${dputDistribution}"
-         fi
+      if [ "${#notTargetDistributions[@]}" -gt 0 ] ; then
+         for notTargetDistribution in "${notTargetDistributions[@]}" ; do
+            if [ "${notTargetDistribution}" == "${dputDistribution}" ] ; then
+               notATarget=1
+               break
+            fi
+         done
+      fi
+      if [ "${notATarget}" -eq 0 ] ; then
+         buildForDistributions+=( "${dputDistribution}" )
       fi
    done
 
-   echo "Building for distributions: ${buildForDistributions}"
-   echo "=> ${DIRNAME}/build-tool make-source-deb ${buildForDistributions}"
-   # shellcheck disable=SC2086
-   "${DIRNAME}/build-tool" make-source-deb ${buildForDistributions}
+   if [ "${#buildForDistributions[@]}" -eq 0 ] ; then
+      echo >&2 "ERROR: No target distributions remain after filtering NOT_TARGET_DISTRIBUTIONS!"
+      exit 1
+   fi
+
+   DEB_SUMMARY_FILE="$(mktemp "${TMPDIR:-/tmp}/make-ppa-deb-summary.XXXXXX")"
+   debBuildCmd=( "${BUILD_TOOL}" make-source-deb "--summary=${DEB_SUMMARY_FILE}" )
+   if [ "${SKIP_SIGNING}" -ne 0 ] ; then
+      debBuildCmd+=( "--skip-signing" )
+   fi
+   debBuildCmd+=( "${buildForDistributions[@]}" )
+
+   echo "Building for distributions: ${buildForDistributions[*]}"
+   echo "=> ${debBuildCmd[*]}"
+   "${debBuildCmd[@]}"
 fi
 
 
-# ====== Build Fedora source package ========================================
-if [ ${COPR} -ne 0 ] ; then
-   if [ "$(find packaging -mindepth 1 -maxdepth 1 -name "*.spec" 2>/dev/null || true)" != "" ] ; then
-      echo "=> ${DIRNAME}/build-tool make-source-rpm"
-      "${DIRNAME}/build-tool" make-source-rpm
-   else
-      echo >&2 "ERROR: RPM files not found!"
-      exit 1
+# ====== Build Fedora/RPM source package ====================================
+if [ "${COPR}" -ne 0 ] ; then
+   RPM_SUMMARY_FILE="$(mktemp "${TMPDIR:-/tmp}/make-ppa-rpm-summary.XXXXXX")"
+   rpmBuildCmd=( "${BUILD_TOOL}" make-source-rpm "--summary=${RPM_SUMMARY_FILE}" )
+   if [ "${SKIP_SIGNING}" -ne 0 ] ; then
+      rpmBuildCmd+=( "--skip-signing" )
    fi
+
+   echo "=> ${rpmBuildCmd[*]}"
+   "${rpmBuildCmd[@]}"
 fi
 
 
 # ====== Run dput ===========================================================
-if [ ${DPUT} -ne 0 ] ; then
-   changeFiles="$(find . -mindepth 1 -maxdepth 1 -name "*.changes")"
-   for changeFile in ${changeFiles} ; do
-      if [[ ${changeFile} =~ -[0-9]_source.changes$ ]] ; then
-         dput mentors "${changeFile}"
-      else
-         dput ppa "${changeFile}"
+if [ "${DPUT}" -ne 0 ] ; then
+   debianCodenames=""
+   if command -v debian-distro-info >/dev/null 2>&1 ; then
+      debianCodenames="$(debian-distro-info --all 2>/dev/null || true)"
+   fi
+
+   uploadedDebCount=0
+   while IFS=' ' read -r tag changesPath codename _ ; do
+      if [ "${tag}" != "debSourceChangesFile:" ] ; then
+         continue
       fi
-   done
+      localChangesFile="${changesPath##*/}"
+      if [ ! -f "${localChangesFile}" ] ; then
+         echo >&2 "ERROR: Source changes file ${localChangesFile} not found!"
+         exit 1
+      fi
+      if isDebianCodename "${codename}" "${debianCodenames}" ; then
+         dputTarget="${DPUT_TARGET_DEBIAN}"
+      else
+         dputTarget="${DPUT_TARGET_UBUNTU}"
+      fi
+      echo "=> dput ${dputTarget} ${localChangesFile}"
+      if [ "${DRY_RUN}" -eq 0 ] ; then
+         dput "${dputTarget}" "${localChangesFile}"
+      fi
+      uploadedDebCount=$((uploadedDebCount + 1))
+   done < "${DEB_SUMMARY_FILE}"
+
+   if [ "${uploadedDebCount}" -eq 0 ] ; then
+      echo >&2 "ERROR: No Debian source changes files were recorded by build-tool!"
+      exit 1
+   fi
 fi
 
 
 # ====== Run COPR ===========================================================
-if [ ${COPR} -ne 0 ] ; then
-   PACKAGE="$(grep "^Name:" packaging/*.spec | head -n1 | sed -e "s/^Name://g" -e "s/[ \t]*//g")"
-   VERSION="$(grep "^Version:" packaging/*.spec | head -n1 | sed -e "s/^Version://g" -e "s/[ \t]*//g")"
-   RELEASE="$(grep "^Release:" packaging/*.spec | head -n1 | sed -e "s/^Release://g" -e "s/[ \t]*//g")"
-   SRPM="${HOME}/rpmbuild/SRPMS/${PACKAGE}-${VERSION}-${RELEASE}.src.rpm"
-   if [ ! -e "${SRPM}" ] ; then
-      echo >&2 "ERROR: ${SRPM} not found!"
+if [ "${COPR}" -ne 0 ] ; then
+   SRPM=""
+   while IFS= read -r line ; do
+      case "${line}" in
+         "rpmSourceFile: "*)
+            SRPM="${line#rpmSourceFile: }"
+            break
+            ;;
+      esac
+   done < "${RPM_SUMMARY_FILE}"
+
+   if [ -z "${SRPM}" ] || [ ! -f "${SRPM}" ] ; then
+      echo >&2 "ERROR: SRPM file not found (got '${SRPM}')!"
       exit 1
    fi
 
-   echo "Using ${COPR_CLI}"
-   ${COPR_CLI} build --nowait ppa "${SRPM}"
+   echo "=> ${COPR_CLI:-copr-cli} build --nowait ${DPUT_TARGET_COPR} ${SRPM}"
+   if [ "${DRY_RUN}" -eq 0 ] ; then
+      "${COPR_CLI}" build --nowait "${DPUT_TARGET_COPR}" "${SRPM}"
+   fi
 fi

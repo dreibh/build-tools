@@ -1,0 +1,254 @@
+.\" ===========================================================================
+.\"                ____        _ _     _     _____           _
+.\"               | __ ) _   _(_) | __| |   |_   _|__   ___ | |___
+.\"               |  _ \| | | | | |/ _` |_____| |/ _ \ / _ \| / __|
+.\"               | |_) | |_| | | | (_| |_____| | (_) | (_) | \__ \
+.\"               |____/ \__,_|_|_|\__,_|     |_|\___/ \___/|_|___/
+.\"
+.\"                              --- Build-Tools ---
+.\"                    https://www.nntb.no/~dreibh/build-tools/
+.\" ===========================================================================
+.\"
+.\" Packaging Scripts
+.\" Copyright (C) 2002-2026 by Thomas Dreibholz
+.\"
+.\" This program is free software: you can redistribute it and/or modify
+.\" it under the terms of the GNU General Public License as published by
+.\" the Free Software Foundation, either version 3 of the License, or
+.\" (at your option) any later version.
+.\"
+.\" This program is distributed in the hope that it will be useful,
+.\" but WITHOUT ANY WARRANTY; without even the implied warranty of
+.\" MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+.\" GNU General Public License for more details.
+.\"
+.\" You should have received a copy of the GNU General Public License
+.\" along with this program.  If not, see <http://www.gnu.org/licenses/>.
+.\"
+.\" Contact: thomas.dreibholz@gmail.com
+.\"
+.\" ###### Setup ############################################################
+.Dd December 11, 2026
+.Dt MAKE-PPA 1
+.Os
+.\" ###### Name #############################################################
+.Sh NAME
+.Nm make-ppa
+.Nd build and upload Debian/Ubuntu PPA, Debian Mentors, and Fedora COPR source packages
+.\" ###### Synopsis #########################################################
+.Sh SYNOPSIS
+.Nm make-ppa
+.Op Fl n | Fl -dry-run
+.br
+.Op Fl s | Fl -skip-signing
+.br
+.Op Fl -dput-target-debian Ar target
+.br
+.Op Fl -dput-target-ubuntu Ar target
+.br
+.Op Fl -dput-target-copr Ar target
+.br
+.Op Cm dput
+.Op Cm copr
+.Op Cm all
+.Nm make-ppa
+.Op Fl h | Fl -help
+.Nm make-ppa
+.Op Fl v | Fl -version
+.\" ###### Description ######################################################
+.Sh DESCRIPTION
+.Nm
+automates building and uploading source packages for Ubuntu Launchpad PPAs,
+Debian Mentors, and Fedora COPR repositories by coordinating
+.Xr build-tool 1 ,
+.Xr dput 1 ,
+and
+.Xr copr-cli 1 .
+.Pp
+When invoked without an explicit target keyword
+.Pq Cm dput , copr , No or Cm all ,
+.Nm
+enables both workflows and automatically skips Debian/Ubuntu builds if no
+.Pa debian/
+directory is present, or skips Fedora/RPM builds if no
+.Pa packaging/*.spec
+file is present.
+If a workflow is requested explicitly on the command line when its required
+packaging metadata is absent,
+.Nm
+reports an error and exits.
+.Pp
+Depending on the active workflows,
+.Nm
+performs the following steps:
+.Bl -enum
+.It
+For
+.Cm dput ,
+collects Debian
+.Ql unstable ,
+Ubuntu
+.Ql trusty ,
+all currently supported standard and ESM Ubuntu releases reported by
+.Xr ubuntu-distro-info 1 ,
+and the active Ubuntu development series (when open), excludes any codenames
+listed in
+.Va NOT_TARGET_DISTRIBUTIONS
+in
+.Pa packaging.conf ,
+builds the source packages with
+.Ic build-tool make-source-deb ,
+and uploads each generated
+.Pa *_source.changes
+file via
+.Xr dput 1
+to the configured Debian target
+.Pq default: Ql mentors
+or Ubuntu target
+.Pq default: Ql ppa .
+.It
+For
+.Cm copr ,
+builds the source RPM package with
+.Ic build-tool make-source-rpm
+and submits the resulting
+.Pa .src.rpm
+asynchronously to the configured COPR project
+.Pq default: Ql ppa
+via
+.Ic copr-cli build --nowait .
+.El
+.\" ###### Options ##########################################################
+.Sh OPTIONS
+The following options and target keywords are supported:
+.Bl -tag -width 24n
+.It Fl n , Fl -dry-run
+Build the requested source packages via
+.Xr build-tool 1
+and print the
+.Xr dput 1
+and
+.Xr copr-cli 1
+commands that would be run, without uploading any artifacts.
+.It Fl s , Fl -skip-signing
+Pass
+.Fl -skip-signing
+to
+.Xr build-tool 1
+to skip GPG signing of upstream source tarballs, Debian source packages, and
+SRPMs (useful together with
+.Fl -dry-run
+for local verification).
+.It Fl -dput-target-debian Ar target , Fl -dput-target-debian Ns = Ns Ar target
+Set the
+.Xr dput 1
+upload target host used for Debian source packages
+.Pq default: Ql mentors .
+.It Fl -dput-target-ubuntu Ar target , Fl -dput-target-ubuntu Ns = Ns Ar target
+Set the
+.Xr dput 1
+upload target host (or
+.Ql ppa:<user>/<archive>
+specification) used for Ubuntu source packages
+.Pq default: Ql ppa .
+.It Fl -dput-target-copr Ar target , Fl -dput-target-copr Ns = Ns Ar target
+Set the Fedora COPR project target passed to
+.Ic copr-cli build --nowait
+.Pq default: Ql ppa .
+.It Fl h , Fl -help
+Print command-line usage information and exit.
+.It Fl v , Fl -version
+Print the program version and exit.
+.It Cm dput
+Build and upload Debian/Ubuntu source packages using
+.Xr dput 1 .
+.It Cm copr
+Build and submit the Fedora/RPM source package to COPR using
+.Xr copr-cli 1 .
+.It Cm all
+Enable both
+.Cm dput
+and
+.Cm copr
+workflows (default when no target keyword is given, subject to
+.Pa debian/
+and
+.Pa packaging/*.spec
+presence).
+.El
+.\" ###### Files ############################################################
+.Sh FILES
+.Bl -tag -width 28n
+.It Pa packaging.conf
+Project packaging configuration file in the working directory.
+For
+.Cm dput
+builds, must define
+.Va NOT_TARGET_DISTRIBUTIONS
+(a space- or newline-separated list of excluded distribution codenames, which
+may be empty) in addition to the settings required by
+.Xr build-tool 1 .
+May optionally define
+.Va DPUT_TARGET_DEBIAN ,
+.Va DPUT_TARGET_UBUNTU ,
+or
+.Va DPUT_TARGET_COPR
+(overridden by the corresponding command-line options).
+.It Pa debian/
+Debian packaging directory required for the
+.Cm dput
+workflow.
+.It Pa packaging/*.spec
+RPM specification file required for the
+.Cm copr
+workflow.
+.It Pa \(ti/.dput.cf , /etc/dput.cf
+.Xr dput 1
+configuration files defining upload targets such as
+.Ql ppa
+and
+.Ql mentors .
+.It Pa \(ti/.config/copr
+.Xr copr-cli 1
+API authentication configuration file.
+.El
+.\" ###### Exit status ######################################################
+.Sh EXIT STATUS
+The
+.Nm
+tool exits with 0 on success, and >0 in case of an error.
+.\" ###### Examples #########################################################
+.Sh EXAMPLES
+Build and upload source packages for all packaging formats present in the
+current project directory using the default targets:
+.Pp
+.Dl $ make-ppa
+.Pp
+Build unsigned Debian and Ubuntu source packages and preview the
+.Xr dput 1
+upload commands without uploading:
+.Pp
+.Dl $ make-ppa --dry-run --skip-signing dput
+.Pp
+Upload Ubuntu packages to a testing PPA and submit the SRPM to a testing COPR
+project:
+.Pp
+.Dl $ make-ppa --dput-target-ubuntu ppa:dreibh/test --dput-target-copr test
+.\" ###### See also #########################################################
+.Sh SEE ALSO
+.Xr build-tool 1 ,
+.Xr copr-cli 1 ,
+.Xr dput 1 ,
+.Xr options-from-manpage 1 ,
+.Xr ubuntu-distro-info 1 ,
+.Xr update-usage-from-manpage 1 ,
+.Xr version-bump 1
+.\" ###### Notes ############################################################
+.Sh NOTES
+This program is part of Build-Tools.
+The latest version of Build-Tools can be found on the Build-Tools Homepage
+at
+.Lk https://www.nntb.no/\(tidreibh/build-tools/ "Build-Tools Homepage" .
+.\" ###### Authors ##########################################################
+.Sh AUTHORS
+.An Thomas Dreibholz Aq Mt thomas.dreibholz@gmail.com
