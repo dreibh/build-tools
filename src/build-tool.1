@@ -1,4 +1,3 @@
-.\" build-tool
 .\" ===========================================================================
 .\"                ____        _ _     _     _____           _
 .\"               | __ ) _   _(_) | __| |   |_   _|__   ___ | |___
@@ -29,63 +28,291 @@
 .\" Contact: thomas.dreibholz@gmail.com
 .\"
 .\" ###### Setup ############################################################
-.Dd May 26, 2026
-.Dt build\-tool 1
-.Os build\-tool
+.Dd December 11, 2026
+.Dt BUILD-TOOL 1
+.Os
 .\" ###### Name #############################################################
 .Sh NAME
-.Nm build\-tool
-.Nd Build Tool
+.Nm build-tool
+.Nd unified package build helper for source tarballs, Debian/Ubuntu, and RPM packages
 .\" ###### Synopsis #########################################################
 .Sh SYNOPSIS
-.\" -------------------------------------------------------
-.Nm build\-tool info
-.\" -------------------------------------------------------
-.Nm build\-tool make\-source\-tarball
-.Op Fl \-skip\-signing
-.\" -------------------------------------------------------
-.Nm build\-tool build\-deb
-.Op Fl \-summary=file
-.Ar codename Op Ar ...
-.Op Fl \-skip\-signing
-.Op Fl \-architecture=arch[,...]
-.\" -------------------------------------------------------
-.Nm build\-tool fetch\-debian\-changelog
-.Ar codename
-.Nm build\-tool fetch\-debian\-control
-.Ar codename
-.\" -------------------------------------------------------
-.Nm build\-tool make\-source\-rpm
-.Op Fl \-summary=file
-.Op Fl \-summary=file
-.Ar release Op Ar ...
-.Op Fl \-skip\-signing
-.\" -------------------------------------------------------
-.Nm build\-tool build\-rpm
-.Op Fl \-summary=file
-.Ar release Op Ar ...
-.Op Fl \-skip\-signing
-.Op Fl \-architecture=arch[,...]
+.Nm build-tool
+.Cm info
+.Nm build-tool
+.Cm make-source-tarball
+.Op Fl -summary Ar file
+.br
+.Op Fl -skip-signing
+.Nm build-tool
+.Cm make-source-deb
+.Op Fl -summary Ar file
+.br
+.Op Fl -skip-signing
+.br
+.Op Ar codename ...
+.Nm build-tool
+.Cm build-deb
+.Op Fl -summary Ar file
+.br
+.Op Fl -skip-signing
+.br
+.Op Fl -architecture Ar arch[,...]
+.br
+.Op Fl -twice
+.br
+.Op Ar codename ...
+.Nm build-tool
+.Cm fetch-debian-changelog
+.Op Ar codename
+.Nm build-tool
+.Cm fetch-debian-control
+.Op Ar codename
+.Nm build-tool
+.Cm make-source-rpm
+.Op Fl -summary Ar file
+.br
+.Op Fl -skip-signing
+.Nm build-tool
+.Cm build-rpm
+.Op Fl -summary Ar file
+.br
+.Op Fl -skip-signing
+.br
+.Op Fl -architecture Ar arch[,...]
+.br
+.Op Ar release ...
+.Nm build-tool
+.Op Fl h | Fl -help
+.Nm build-tool
+.Op Fl v | Fl -version
 .\" ###### Description ######################################################
 .Sh DESCRIPTION
-Build Tool is a tool to help creating and maintaining package
-builds for Debian/Ubuntu, Fedora, FreeBSD and other systems.
-It performs the following tasks:
-.Bl -tag -width indent
-.It creating a source tarball,
-.It creating a source package (Debian/Ubuntu, Fedora, etc.),
-.It building binary packages from the source package (including
-cross\-architecture builds).
-.El
+.Nm
+automates upstream source tarball creation, cryptographic signing, source
+package generation, and clean chroot binary package builds across
+Debian/Ubuntu and Fedora/RPM-based distributions.
 .Pp
-.\" ###### Arguments ########################################################
-.Sh ARGUMENTS
-The following options are available:
-.Bl -tag -width indent
-.It Fl h | Fl \-help
-Prints command\-line parameters.
-.It ...
-FIXME! TBD
+When invoked inside a project directory,
+.Nm
+reads maintainer settings and the distribution tarball command from
+.Pa packaging.conf ,
+inspects all present build and packaging metadata
+.Pq CMake, Autotools, plain Pa version No files, RPM spec files, Debian packaging, and FreeBSD port Makefiles ,
+and verifies that every packaging definition matches the master upstream
+version before building:
+.Bl -bullet
+.It
+Creating and optionally GPG-signing upstream source tarballs
+.Pq Pa .tar.xz , .tar.bz2 , No or Pa .tar.gz .
+.It
+Generating Debian and Ubuntu source packages
+.Pq Pa .dsc , .changes , .buildinfo , No and Pa .debian.tar.* ,
+including automatic changelog/control merging against the official Debian or
+Ubuntu archive and legacy Ubuntu
+.Sy debhelper
+compatibility translation.
+.It
+Building binary
+.Pa .deb
+packages in clean
+.Xr pbuilder 8
+chroots (including cross-architecture builds) followed by informational
+.Xr blhc 1 ,
+.Xr lintian 1 ,
+and
+.Xr lrc 1
+quality checks.
+.It
+Generating source RPMs
+.Pq Pa .src.rpm
+via
+.Xr rpmbuild 8
+and building binary RPMs in isolated
+.Xr mock 1
+environments followed by GPG signing and informational
+.Xr rpmlint 1
+checks.
+.El
+.\" ###### Commands #########################################################
+.Sh COMMANDS
+The first positional argument selects the subcommand to execute:
+.Bl -tag -width 24n
+.It Cm info
+Parse
+.Pa packaging.conf
+and all detected build/packaging files, verify version consistency, check for
+an existing upstream source tarball and detached signature, and print the
+collected metadata dictionary.
+.It Cm make-source-tarball
+Create the upstream source tarball by running
+.Va MAKE_DIST
+from
+.Pa packaging.conf
+if the archive is not already present, and sign/verify its detached ASCII
+armored GPG signature
+.Pq Pa *.asc
+unless
+.Fl -skip-signing
+is given.
+.It Cm make-source-deb
+Ensure the upstream source tarball exists, adapt
+.Pa debian/changelog
+and
+.Pa debian/control
+for each target Debian or Ubuntu
+.Ar codename
+(defaulting to the distribution codename in
+.Pa debian/changelog ) ,
+and build signed or unsigned Debian source packages via
+.Xr debuild 1 .
+.It Cm build-deb
+Build Debian source packages for each specified
+.Ar codename
+and compile binary
+.Pa .deb
+packages for each requested architecture using
+.Xr pbuilder 8 ,
+then run informational
+.Xr blhc 1 ,
+.Xr lintian 1 ,
+and
+.Xr lrc 1
+checks on the resulting build log and
+.Pa .changes
+file.
+.It Cm fetch-debian-changelog
+Download the latest
+.Pa .debian.tar.*
+control archive for the current package from the official Debian or Ubuntu
+pool for
+.Ar codename
+.Pq default: Ql unstable
+and print its
+.Pa debian/changelog
+to standard output.
+.It Cm fetch-debian-control
+Download the latest
+.Pa .debian.tar.*
+control archive for the current package from the official Debian or Ubuntu
+pool for
+.Ar codename
+.Pq default: Ql unstable
+and print its
+.Pa debian/control
+to standard output.
+.It Cm make-source-rpm
+Ensure the upstream source tarball exists, populate the
+.Pa \(ti/rpmbuild/
+tree from
+.Pa packaging/*.spec ,
+build the
+.Pa .src.rpm
+package with
+.Xr rpmbuild 8 ,
+sign it with
+.Xr rpmsign 8
+unless
+.Fl -skip-signing
+is given, and run
+.Xr rpmlint 1 .
+.It Cm build-rpm
+Build the source RPM and compile binary RPM packages inside
+.Xr mock 1
+for each target
+.Ar release
+(defaulting to
+.Ql fedora-<major>
+on Fedora hosts or
+.Ql rawhide
+otherwise) and architecture, sign the resulting RPMs, and run
+.Xr rpmlint 1 .
+.El
+.\" ###### Options ##########################################################
+.Sh OPTIONS
+The following options are supported depending on the selected subcommand:
+.Bl -tag -width 24n
+.It Fl -summary Ar file , Fl -summary Ns = Ns Ar file
+Write a machine-readable summary of generated artifact paths (source tarballs,
+signatures,
+.Pa .dsc
+and
+.Pa .changes
+files, SRPMs, and binary RPMs) to
+.Ar file .
+.It Fl -skip-signing
+Skip detached GPG tarball signing,
+.Xr debuild 1
+source package signing, and
+.Xr rpmsign 8
+RPM package signing and signature verification.
+.It Fl -architecture Ar arch[,...] , Fl -architecture Ns = Ns Ar arch[,...]
+Specify a comma-separated list of target architectures for
+.Cm build-deb
+(default: output of
+.Ic dpkg --print-architecture )
+or
+.Cm build-rpm
+(default: host machine architecture).
+May be specified multiple times.
+.It Fl -twice
+Pass
+.Fl -twice
+to
+.Xr pbuilder 8
+during
+.Cm build-deb
+to build the package twice in a row and verify clean-target idempotency.
+.It Fl h , Fl -help
+Print command-line usage information and exit.
+.It Fl v , Fl -version
+Print the program version and exit.
+.El
+.\" ###### Files ############################################################
+.Sh FILES
+.Bl -tag -width 28n
+.It Pa packaging.conf
+Project packaging configuration file in the working directory defining
+.Va MAINTAINER ,
+.Va MAINTAINER_KEY
+(required when signing is enabled), and
+.Va MAKE_DIST .
+.It Pa CMakeLists.txt , configure.ac , configure.in , version
+Upstream project files probed to determine the master package name and
+version.
+.It Pa debian/changelog , debian/control , debian/rules
+Debian source package metadata files checked and adapted by
+.Cm make-source-deb
+and
+.Cm build-deb .
+.It Pa packaging/*.spec
+RPM specification file used by
+.Cm make-source-rpm
+and
+.Cm build-rpm .
+.It Pa packaging/freebsd/Makefile
+Optional FreeBSD port
+.Pa Makefile
+checked for
+.Va DISTVERSION
+or
+.Va PORTVERSION
+consistency.
+.It Pa /var/cache/pbuilder/*-base.tgz
+Chroot base tarballs expected by
+.Cm build-deb
+for each
+.Pa <system>-<codename>-<arch>
+tuple.
+.It Pa /etc/mock/*.cfg
+Chroot configuration files expected by
+.Cm build-rpm
+for each
+.Pa <release>-<arch>
+target.
+.It Pa \(ti/rpmbuild/
+RPM build directory hierarchy used for staging sources, spec files, SRPMs, and
+binary RPMs.
 .El
 .\" ###### Exit status ######################################################
 .Sh EXIT STATUS
@@ -94,14 +321,64 @@ The
 tool exits with 0 on success, and >0 in case of an error.
 .\" ###### Examples #########################################################
 .Sh EXAMPLES
-.Bl -tag -width indent
-.It build\-tool
-.El
+Inspect detected project and packaging version metadata:
+.Pp
+.Dl $ build-tool info
+.Pp
+Create and GPG-sign the upstream source tarball:
+.Pp
+.Dl $ build-tool make-source-tarball
+.Pp
+Create Debian source packages for Ubuntu
+.Ql noble
+and
+.Ql resolute :
+.Pp
+.Dl $ build-tool make-source-deb noble resolute
+.Pp
+Build binary Debian packages twice in a clean
+.Ql unstable
+chroot for
+.Ql amd64 :
+.Pp
+.Dl $ build-tool build-deb --twice --architecture amd64 unstable
+.Pp
+Fetch the latest
+.Pa debian/changelog
+currently published in Debian
+.Ql unstable :
+.Pp
+.Dl $ build-tool fetch-debian-changelog unstable
+.Pp
+Build unsigned binary RPM packages for
+.Ql fedora-45
+on
+.Ql x86_64 :
+.Pp
+.Dl $ build-tool build-rpm --skip-signing --architecture x86_64 fedora-45
+.\" ###### See also #########################################################
+.Sh SEE ALSO
+.Xr blhc 1 ,
+.Xr check-manpage 1 ,
+.Xr debuild 1 ,
+.Xr gpg 1 ,
+.Xr lintian 1 ,
+.Xr lrc 1 ,
+.Xr mock 1 ,
+.Xr options-from-manpage 1 ,
+.Xr rpmlint 1 ,
+.Xr shebangfix 1 ,
+.Xr update-usage-from-manpage 1 ,
+.Xr version-bump 1 ,
+.Xr pbuilder 8 ,
+.Xr rpmbuild 8 ,
+.Xr rpmsign 8
 .\" ###### Notes ############################################################
 .Sh NOTES
-This program is part of Build\-Tools. The latest version of Build\-Tools can be found on the Build\-Tools Homepage at
-.Lk https://www.nntb.no/\(tidreibh/build\-tools/ "Build\-Tools Homepage" .
+This program is part of Build-Tools.
+The latest version of Build-Tools can be found on the Build-Tools Homepage
+at
+.Lk https://www.nntb.no/\(tidreibh/build-tools/ "Build-Tools Homepage" .
 .\" ###### Authors ##########################################################
 .Sh AUTHORS
-Thomas Dreibholz,
-.Lk https://www.nntb.no/\(tidreibh "Homepage"
+.An Thomas Dreibholz Aq Mt thomas.dreibholz@gmail.com
