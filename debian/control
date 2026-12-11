@@ -17,6 +17,7 @@ Depends: blhc,
          debian-ports-archive-keyring,
          devscripts,
          distro-info,
+         dput | dput-ng,
          gnupg,
          lintian,
          pbuilder,
@@ -28,14 +29,14 @@ Depends: blhc,
 Recommends: licenserecon,
             rpm,
             rpmlint
-Description: Build Tool
- Build Tool is a tool to help creating and maintaining package
- builds for Debian/Ubuntu, Fedora, FreeBSD and other systems.
- It performs the following tasks:
- creating a source tarball,
- creating a source package (Debian/Ubuntu, Fedora, etc.),
- building binary packages from the source package (including
- cross-architecture builds).
+Description: Build Tool and PPA/COPR upload helper
+ Build Tool helps creating and maintaining package builds for
+ Debian/Ubuntu, Fedora, FreeBSD and other systems:
+  * Build-Tool creates source tarballs, generates source packages
+    (Debian/Ubuntu, Fedora, etc.), and builds binary packages in clean
+    chroots (including cross-architecture builds).
+  * Make-PPA builds and uploads source packages to Ubuntu Launchpad
+    PPAs, Debian Mentors, and Fedora COPR repositories.
 
 Package: td-version-bump
 Architecture: all
@@ -54,7 +55,7 @@ Package: td-manpage-tools
 Architecture: all
 Multi-Arch: foreign
 Depends: man-db | groff | mandoc,
-         python3 (>= 3.9),
+         python3 (>= 3.12),
          td-print-utf8,
          td-text-block,
          ${misc:Depends}
@@ -73,10 +74,17 @@ Description: Tools for manpage file processing
 Package: td-source-tools
 Architecture: all
 Multi-Arch: foreign
-Depends: ${misc:Depends}
-Recommends: td-build-tool
+Depends: figlet,
+         td-print-utf8,
+         ${misc:Depends}
+Recommends: mypy,
+            python3,
+            shellcheck,
+            td-build-tool
 Description: Tools for source file processing
- This package contains tools for the processing of source files:
+ This package contains tools for the processing and checking of source files:
+  * Run-MyPy discovers and type-checks Python scripts in strict MyPy mode.
+  * Run-ShellCheck discovers and validates shell scripts with ShellCheck.
   * ShebangFix adjusts the shebang line of scripts for
     compatibility with different operating systems.
 

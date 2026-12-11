@@ -1,1 +1,3 @@
 debian/tmp/usr/share/man/man1/shebangfix.1
+debian/tmp/usr/share/man/man1/run-mypy.1
+debian/tmp/usr/share/man/man1/run-shellcheck.1

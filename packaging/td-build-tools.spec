@@ -45,9 +45,11 @@ done
 
 
 %package -n td-build-tool
-Summary: Build Tool
+Summary: Build Tool and PPA/COPR upload helper
 BuildArch: noarch
+Requires: bash
 Requires: diffutils
+Requires: findutils
 Requires: gnupg2
 Requires: mock
 Requires: python3 >= 3.9
@@ -56,19 +58,22 @@ Requires: rpm
 Requires: rpm-build
 Requires: rpmlint
 Requires: tar
+Requires: util-linux
+Recommends: copr-cli
 Recommends: distro-info
+Recommends: dput-ng
 Recommends: rpm-sign
 Provides: %{name}-build-tool = %{version}-%{release}
 Obsoletes: %{name}-build-tool < %{version}-%{release}
 
 %description -n td-build-tool
-Build Tool is a tool to help creating and maintaining package
-builds for Debian/Ubuntu, Fedora, FreeBSD and other systems.
-It performs the following tasks:
-creating a source tarball,
-creating a source package (Debian/Ubuntu, Fedora, etc.),
-building binary packages from the source package (including
-cross-architecture builds).
+Build Tool helps creating and maintaining package builds for
+Debian/Ubuntu, Fedora, FreeBSD and other systems:
+ * Build-Tool creates source tarballs, generates source packages
+   (Debian/Ubuntu, Fedora, etc.), and builds binary packages in clean
+   chroots (including cross-architecture builds).
+ * Make-PPA builds and uploads source packages to Ubuntu Launchpad
+   PPAs, Debian Mentors, and Fedora COPR repositories.
 
 %files -n td-build-tool
 %{_bindir}/build-tool
@@ -108,9 +113,9 @@ BuildArch: noarch
 Requires: (man-db or man or groff-base or groff or mandoc)
 Requires: bash
 Requires: diffutils
-Requires: python3 >= 3.9
-Requires: td-system-tools-print-utf8
-Requires: td-system-tools-text-block
+Requires: python3 >= 3.12
+Requires: td-print-utf8
+Requires: td-text-block
 Requires: util-linux
 Recommends: make
 Recommends: td-build-tool = %{version}-%{release}
@@ -144,18 +149,32 @@ BuildArch: noarch
 Requires: /usr/bin/awk
 Requires: bash
 Requires: coreutils
+Requires: figlet
+Requires: findutils
+Requires: td-print-utf8
 Requires: util-linux
+Recommends: ShellCheck
+Recommends: python3
+Recommends: python3-mypy
 Recommends: td-build-tool = %{version}-%{release}
 Provides: %{name}-source-tools = %{version}-%{release}
 
 %description -n td-source-tools
-This package contains tools for the processing of source files:
+This package contains tools for the processing and checking of source files:
+ * Run-MyPy discovers and type-checks Python scripts in strict MyPy mode.
+ * Run-ShellCheck discovers and validates shell scripts with ShellCheck.
  * ShebangFix adjusts the shebang line of scripts for
    compatibility with different operating systems.
 
 %files -n td-source-tools
+%{_bindir}/run-mypy
+%{_bindir}/run-shellcheck
 %{_bindir}/shebangfix
+%{_datadir}/bash-completion/completions/run-mypy
+%{_datadir}/bash-completion/completions/run-shellcheck
 %{_datadir}/bash-completion/completions/shebangfix
+%{_mandir}/man1/run-mypy.1*
+%{_mandir}/man1/run-shellcheck.1*
 %{_mandir}/man1/shebangfix.1*
 
 

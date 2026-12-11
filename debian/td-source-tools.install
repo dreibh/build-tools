@@ -1,2 +1,6 @@
 usr/bin/shebangfix
 usr/share/bash-completion/completions/shebangfix
+usr/bin/run-mypy
+usr/share/bash-completion/completions/run-mypy
+usr/bin/run-shellcheck
+usr/share/bash-completion/completions/run-shellcheck
