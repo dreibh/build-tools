@@ -72,10 +72,13 @@ cross-architecture builds).
 
 %files -n td-build-tool
 %{_bindir}/build-tool
+%{_bindir}/make-ppa
 %{_datadir}/bash-completion/completions/build-tool
+%{_datadir}/bash-completion/completions/make-ppa
 %dir %attr(0755, root, root) %{_datadir}/build-tools/
 %{_datadir}/build-tools/pbuilderrc
 %{_mandir}/man1/build-tool.1*
+%{_mandir}/man1/make-ppa.1*
 
 
 %package -n td-version-bump

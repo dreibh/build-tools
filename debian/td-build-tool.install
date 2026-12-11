@@ -1,3 +1,5 @@
 usr/bin/build-tool
 usr/share/bash-completion/completions/build-tool
 usr/share/build-tools/pbuilderrc
+usr/bin/make-ppa
+usr/share/bash-completion/completions/make-ppa
