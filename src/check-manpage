@@ -36,6 +36,7 @@ currentErrFile=""
 
 
 # ###### Clean up temporary file ############################################
+# shellcheck disable=SC2317
 cleanup()
 {
    if [ -n "${currentErrFile}" ] && [ -e "${currentErrFile}" ] ; then

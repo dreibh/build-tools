@@ -42,6 +42,16 @@ INSTALL(FILES       build-tool.bash-completion
         DESTINATION ${CMAKE_INSTALL_DATADIR}/bash-completion/completions
         RENAME      build-tool)
 
+CONFIGURE_FILE(make-ppa make-ppa.versioned @ONLY)
+SET_PROPERTY(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES make-ppa.versioned)
+INSTALL(PROGRAMS    ${CMAKE_CURRENT_BINARY_DIR}/make-ppa.versioned
+        DESTINATION ${CMAKE_INSTALL_BINDIR}
+        RENAME      make-ppa)
+INSTALL(FILES       make-ppa.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
+INSTALL(FILES       make-ppa.bash-completion
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/bash-completion/completions
+        RENAME      make-ppa)
+
 CONFIGURE_FILE(version-bump version-bump.versioned @ONLY)
 SET_PROPERTY(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES version-bump.versioned)
 INSTALL(PROGRAMS    ${CMAKE_CURRENT_BINARY_DIR}/version-bump.versioned

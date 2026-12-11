@@ -43,6 +43,7 @@ _shebangfix()
       # Manual initialization for older bash completion versions:
       COMPREPLY=()
       cur="${COMP_WORDS[COMP_CWORD]}"
+      # shellcheck disable=SC2034
       prev="${COMP_WORDS[COMP_CWORD-1]}"
       # shellcheck disable=SC2034,SC2124
       words="${COMP_WORDS[@]}"
