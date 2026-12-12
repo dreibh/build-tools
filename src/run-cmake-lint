@@ -32,6 +32,9 @@
 set -euo pipefail
 
 
+DEFAULT_DISABLED_CODES="C0307,C0301,C0113,C0103,C0305"
+
+
 # ###### Version ############################################################
 version () {
    echo "run-cmake-lint @PROJECT_VERSION_MAJOR@.@PROJECT_VERSION_MINOR@.@PROJECT_VERSION_PATCH@"
@@ -58,6 +61,7 @@ usage () {
 ${header}Usage:${reset}
 ${cmd}${program}${reset}
 	${syn}[${reset}${opt}-c${reset} ${arg}executable${reset} ${syn}|${reset} ${opt}--cmake-lint${reset} ${arg}executable${reset}${syn}]${reset}
+	${syn}[${reset}${opt}-d${reset} ${arg}codes${reset} ${syn}|${reset} ${opt}--disabled-codes${reset} ${arg}codes${reset}${syn}]${reset}
 	${syn}[${reset}${opt}-k${reset} ${syn}|${reset} ${opt}--keep-going${reset}${syn}]${reset}
 	${syn}[${reset}${opt}-q${reset} ${syn}|${reset} ${opt}--quiet${reset}${syn}]${reset}
 	${syn}[${reset}${arg}path${reset} ...${syn}]${reset}
@@ -72,6 +76,65 @@ EOF
    exit "${exitCode}"
 }
 # ------ END-OF-USAGE-BLOCK ------
+
+
+# ###### Get banner width in columns ########################################
+getBannerWidth()
+{
+   local cols
+   cols="$(print-utf8 -t 2>/dev/null || echo "80")"
+   cols="${cols%% *}"
+   if [[ ! "${cols}" =~ ^[0-9]+$ ]] ; then
+      cols=80
+   fi
+   cols=$((cols - 2))
+   if [ "${cols}" -lt 20 ] ; then
+      cols=78
+   fi
+   printf '%d\n' "${cols}"
+}
+
+
+# ###### Helper function to show failure ####################################
+exit-failed ()
+{
+   local columns
+   columns="$(getBannerWidth)"
+
+   echo
+   print-utf8 -n -s "\e[1;31;5m█" "▀" "█\e[0m"
+   echo "CHECK FAILED!" | figlet -w "${columns}" | print-utf8 -n -C "\e[1;31;5m█\e[25m" "\e[5m█\e[0m"
+   print-utf8 -n -s "\e[1;31;5m█" "▄" "█\e[0m"
+   exit 1
+}
+
+
+# ###### Helper function to show success ####################################
+exit-success ()
+{
+   local columns
+   columns="$(getBannerWidth)"
+
+   echo
+   print-utf8 -n -s "\e[1;32m█" "▀" "█\e[0m"
+   echo "ALL CHECKS SUCCEEDED!" | figlet -w "${columns}" | print-utf8 -n -C "\e[1;32m█\e[25m" "█\e[0m"
+   print-utf8 -n -s "\e[1;32m█" "▄" "█\e[0m"
+   exit 0
+}
+
+
+# ###### Helper function to show file information ###########################
+show-file ()
+{
+   local file="$1"
+   local label="${file#./}"
+   local columns
+   columns="$(getBannerWidth)"
+
+   print-utf8 -n -s "\e[1;36m█" "▀" "█\e[0m"
+   figlet -w "${columns}" "${label}" | print-utf8 -n -C "\e[1;36m█\e[25m" "█\e[0m"
+   print-utf8 -n -s "\e[1;36m█" "▄" "█\e[0m"
+}
 
 
 
@@ -109,13 +172,14 @@ if [ -z "${GETOPT}" ] || [ "${getoptStatus}" -ne 4 ] ; then
 fi
 
 if ! options="$("${GETOPT}" \
-   -o hvkqc: \
-   --long help,version,keep-going,quiet,cmake-lint: \
+   -o hvkqc:d: \
+   --long help,version,keep-going,quiet,cmake-lint:,disabled-codes: \
    -a -- "$@")" ; then
    usage "$0" 1
 fi
 
 CMAKE_LINT_OPT=""
+DISABLED_CODES_OPT="${DEFAULT_DISABLED_CODES}"
 KEEP_GOING=0
 QUIET=0
 
@@ -136,6 +200,10 @@ while [ $# -gt 0 ] ; do
          CMAKE_LINT_OPT="$2"
          shift
          ;;
+      -d | --disabled-codes)
+         DISABLED_CODES_OPT="$2"
+         shift
+         ;;
       -k | --keep-going)
          KEEP_GOING=1
          ;;
@@ -150,6 +218,24 @@ while [ $# -gt 0 ] ; do
    shift
 done
 
+disabledCodes=()
+if [ -n "${DISABLED_CODES_OPT}" ] && [ "${DISABLED_CODES_OPT}" != "none" ] ; then
+   parsedCodes=()
+   IFS=$', \t\n' read -r -d '' -a parsedCodes < <(printf '%s\0' "${DISABLED_CODES_OPT}") || true
+   if [ "${#parsedCodes[@]}" -gt 0 ] ; then
+      for code in "${parsedCodes[@]}" ; do
+         if [ -z "${code}" ] ; then
+            continue
+         fi
+         if [[ ! "${code}" =~ ^[CRWE][0-9]{4}$ ]] ; then
+            echo >&2 "ERROR: Invalid cmake-lint diagnostic code '${code}' (expected [C|R|W|E]NNNN or 'none')!"
+            usage "$0" 1
+         fi
+         disabledCodes+=( "${code}" )
+      done
+   fi
+fi
+
 
 # ====== Check required tools ===============================================
 if [ -n "${CMAKE_LINT_OPT}" ] ; then
@@ -160,16 +246,50 @@ if [ -n "${CMAKE_LINT_OPT}" ] ; then
    fi
 else
    CMAKE_LINT="$(command -v cmake-lint || true)"
+   if [ -z "${CMAKE_LINT}" ] ; then
+      PYTHON_BIN="$(command -v python || command -v python3 || true)"
+      if [ -n "${PYTHON_BIN}" ] && [ -x "${PYTHON_BIN%/*}/cmake-lint" ] ; then
+         CMAKE_LINT="${PYTHON_BIN%/*}/cmake-lint"
+      fi
+   fi
 fi
 if [ -z "${CMAKE_LINT}" ] || [ -d "${CMAKE_LINT}" ] || [ ! -x "${CMAKE_LINT}" ] ; then
-   echo >&2 "ERROR: CMake-Lint (cmake-lint) is not installed! Try:"
-   echo >&2 " * Ubuntu/Debian: pip install --break-system-packages cmakelint  # or via pipx/venv"
-   echo >&2 " * Fedora:        sudo dnf install -y cmakelint"
-   echo >&2 " * Other:         pip install cmakelint"
+   echo >&2 "ERROR: CMake-Lint (cmake-lint from cmakelang) is not installed! Try:"
+   echo >&2 " * Ubuntu/Debian: sudo apt install -y cmake-format"
+   echo >&2 " * Fedora:        sudo dnf install -y cmakelang"
+   echo >&2 " * OpenSUSE:      (install via pip: pip install cmakelang)"
+   echo >&2 " * Alpine:        (install via pip: pip install cmakelang)"
+   echo >&2 " * FreeBSD:       (install via pip: pip install cmakelang)"
+   echo >&2 " * NetBSD:        (install via pip: pip install cmakelang)"
+   echo >&2 " * OpenBSD:       (install via pip: pip install cmakelang)"
+   echo >&2 " * Solaris:       (install via pip: pip install cmakelang)"
+   echo >&2 " * Apple:         (install via pip: pip install cmakelang)"
    exit 1
 fi
-if [ "${QUIET}" -eq 0 ] ; then
-   echo "CMake-Lint: ${CMAKE_LINT}"
+echo "CMake-Lint: ${CMAKE_LINT}"
+
+if ! command -v print-utf8 >/dev/null 2>&1 ; then
+   echo >&2 "ERROR: Print-UTF8 (from System-Tools) is not installed! Try:"
+   echo >&2 " * Ubuntu:  sudo apt-add-repository -sy ppa:dreibh/ppa"
+   echo >&2 "           sudo apt install -y td-system-tools"
+   echo >&2 " * Fedora:  sudo dnf copr enable -y dreibh/ppa"
+   echo >&2 "           sudo dnf install -y td-system-tools"
+   echo >&2 " * FreeBSD: sudo pkg install -y td-system-tools"
+   echo >&2 " * See https://www.nntb.no/~dreibh/system-tools/#binary-package-installation for other systems!"
+   exit 1
+fi
+if ! command -v figlet >/dev/null 2>&1 ; then
+   echo >&2 "ERROR: Figlet is not installed! Try:"
+   echo >&2 " * Ubuntu/Debian: sudo apt install -y figlet"
+   echo >&2 " * Fedora:        sudo dnf install -y figlet"
+   echo >&2 " * OpenSUSE:      sudo zypper install -y figlet"
+   echo >&2 " * Alpine:        sudo apk add figlet"
+   echo >&2 " * FreeBSD:       sudo pkg install -y figlet"
+   echo >&2 " * NetBSD:        sudo pkgin -y install figlet"
+   echo >&2 " * OpenBSD:       sudo pkg_add figlet"
+   echo >&2 " * Solaris:       (install from sources)"
+   echo >&2 " * Apple:         brew install figlet"
+   exit 1
 fi
 
 
@@ -193,13 +313,19 @@ for target in "${targets[@]}" ; do
          echo >&2 "WARNING: Skipping unreadable file: ${target}"
       fi
    elif [ -d "${target}" ] ; then
+      findTarget="${target}"
+      if [[ "${findTarget}" == -* ]] ; then
+         findTarget="./${findTarget}"
+      fi
       while IFS= read -r candidate ; do
          if [ -n "${candidate}" ] && [ -r "${candidate}" ] ; then
             rawFiles+=( "${candidate}" )
          fi
       done < <(
-         find "${target}" \
-            \( ! -name '.' ! -name '..' -name '.*' -type d -prune \) \
+         find -H "${findTarget}" \
+            \( ! -path "${findTarget}" ! -path "${findTarget%/}" \
+               \( -name '.*' -o -name 'CMakeFiles' -o -name '_CPack_Packages' \) \
+               -type d -prune \) \
             -o -type f -name 'CMakeLists.txt' -print | LC_ALL=C sort
       )
    else
@@ -219,34 +345,30 @@ fi
 
 # ====== Run cmake-lint =====================================================
 if [ "${#cmakeFiles[@]}" -eq 0 ] ; then
-   if [ "${QUIET}" -eq 0 ] ; then
-      echo "No CMakeLists.txt files found."
-   fi
-   exit 0
+   echo "No CMakeLists.txt files found."
+   exit-success
 fi
 
-cmakeLintArgs=(
-   --suppress-decorations
-   --disabled-codes C0307 C0301 C0113 C0103 C0305
-)
+cmakeLintCmd=( "${CMAKE_LINT}" --suppress-decorations )
+if [ "${#disabledCodes[@]}" -gt 0 ] ; then
+   cmakeLintCmd+=( --disabled-codes "${disabledCodes[@]}" )
+fi
 
 failedCount=0
 for cmakeFile in "${cmakeFiles[@]}" ; do
+   printf '\e[34mChecking %s ...\e[0m\n' "${cmakeFile}"
    if [ "${QUIET}" -eq 0 ] ; then
-      printf '\x1b[34mChecking %s ...\x1b[0m\n' "${cmakeFile}"
+      show-file "${cmakeFile}"
    fi
-   if ! "${CMAKE_LINT}" "${cmakeFile}" "${cmakeLintArgs[@]}" ; then
+   if ! "${cmakeLintCmd[@]}" -- "${cmakeFile}" ; then
       failedCount=$((failedCount + 1))
       if [ "${KEEP_GOING}" -eq 0 ] ; then
-         exit 1
+         exit-failed
       fi
    fi
 done
 
 if [ "${failedCount}" -gt 0 ] ; then
-   exit 1
+   exit-failed
 fi
-
-if [ "${QUIET}" -eq 0 ] ; then
-   echo -e "\x1b[34mDone!\x1b[0m"
-fi
+exit-success

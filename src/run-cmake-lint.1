@@ -1,0 +1,180 @@
+.\" ===========================================================================
+.\"                ____        _ _     _     _____           _
+.\"               | __ ) _   _(_) | __| |   |_   _|__   ___ | |___
+.\"               |  _ \| | | | | |/ _` |_____| |/ _ \ / _ \| / __|
+.\"               | |_) | |_| | | | (_| |_____| | (_) | (_) | \__ \
+.\"               |____/ \__,_|_|_|\__,_|     |_|\___/ \___/|_|___/
+.\"
+.\"                              --- Build-Tools ---
+.\"                    https://www.nntb.no/~dreibh/build-tools/
+.\" ===========================================================================
+.\"
+.\" Run CMake-LINT
+.\" Copyright (C) 2024-2027 by Thomas Dreibholz
+.\"
+.\" This program is free software: you can redistribute it and/or modify
+.\" it under the terms of the GNU General Public License as published by
+.\" the Free Software Foundation, either version 3 of the License, or
+.\" (at your option) any later version.
+.\"
+.\" This program is distributed in the hope that it will be useful,
+.\" but WITHOUT ANY WARRANTY; without even the implied warranty of
+.\" MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+.\" GNU General Public License for more details.
+.\"
+.\" You should have received a copy of the GNU General Public License
+.\" along with this program.  If not, see <http://www.gnu.org/licenses/>.
+.\"
+.\" Contact: thomas.dreibholz@gmail.com
+.\"
+.\" ###### Setup ############################################################
+.Dd December 12, 2026
+.Dt RUN-CMAKE-LINT 1
+.Os
+.\" ###### Name #############################################################
+.Sh NAME
+.Nm run-cmake-lint
+.Nd discover and check CMakeLists.txt files with cmake-lint
+.\" ###### Synopsis #########################################################
+.Sh SYNOPSIS
+.Nm run-cmake-lint
+.Op Fl c Ar executable | Fl -cmake-lint Ar executable
+.br
+.Op Fl d Ar codes | Fl -disabled-codes Ar codes
+.br
+.Op Fl k | Fl -keep-going
+.br
+.Op Fl q | Fl -quiet
+.br
+.Op Ar path ...
+.Nm run-cmake-lint
+.Op Fl h | Fl -help
+.Nm run-cmake-lint
+.Op Fl v | Fl -version
+.\" ###### Description ######################################################
+.Sh DESCRIPTION
+.Nm
+discovers
+.Pa CMakeLists.txt
+files and validates each file with
+.Xr cmake-lint 1
+(from
+.Sy cmakelang
+/
+.Sy cmake-format )
+using
+.Fl -suppress-decorations .
+.Pp
+When invoked without
+.Ar path
+operands,
+.Nm
+recursively scans the current working directory for
+.Pa CMakeLists.txt
+files while pruning hidden directories
+.Pq Pa .*
+as well as generated
+.Pa CMakeFiles
+and
+.Pa _CPack_Packages
+directories.
+When one or more
+.Ar path
+files or directories are supplied,
+.Nm
+checks the given files directly (allowing standalone
+.Pa *.cmake
+module files to be checked) and recursively scans any given directories.
+.Pp
+Before checking each file,
+.Nm
+renders an ANSI/UTF-8 framed
+.Xr figlet 6
+banner via
+.Xr print-utf8 1
+(unless
+.Fl q
+is specified), followed by a summary banner indicating overall success or
+failure.
+.\" ###### Options ##########################################################
+.Sh OPTIONS
+The following options and operands are available:
+.Bl -tag -width 4n
+.It Fl c Ar executable , Fl -cmake-lint Ar executable
+Use the specified
+.Xr cmake-lint 1
+executable path or command name instead of probing
+.Ev PATH
+and the active Python environment.
+.It Fl d Ar codes , Fl -disabled-codes Ar codes
+Set a comma- or whitespace-separated list of disabled
+.Xr cmake-lint 1
+diagnostic codes, or
+.Ql none
+to enable all checks.
+Defaults to
+.Ql C0307,\:C0301,\:C0113,\:C0103,\:C0305 .
+.It Fl k , Fl -keep-going
+Continue checking all remaining files after a lint failure instead of aborting
+on the first failing file, and exit with a non-zero status at the end if any
+check failed.
+.It Fl q , Fl -quiet
+Suppress per-file
+.Xr figlet 6
+banners while still printing the checked file paths,
+.Xr cmake-lint 1
+diagnostics, and the final result banner.
+.It Fl h , Fl -help
+Print command-line usage information and exit.
+.It Fl v , Fl -version
+Print the program version and exit.
+.It Ar path ...
+Optional files or directories to check.
+Defaults to the current working directory
+.Pq Pa . .
+.El
+.\" ###### Exit status ######################################################
+.Sh EXIT STATUS
+The
+.Nm
+tool exits with 0 on success, and >0 in case of an error.
+.\" ###### Examples #########################################################
+.Sh EXAMPLES
+Validate all
+.Pa CMakeLists.txt
+files under the current working directory with the default disabled codes:
+.Pp
+.Dl $ run-cmake-lint
+.Pp
+Check all
+.Pa CMakeLists.txt
+files across two directories without stopping on the first failure:
+.Pp
+.Dl $ run-cmake-lint --keep-going src/ tests/
+.Pp
+Run with all
+.Xr cmake-lint 1
+rules enabled on a specific CMake file:
+.Pp
+.Dl $ run-cmake-lint --disabled-codes none cmake/Modules/FindSCTP.cmake
+.\" ###### See also #########################################################
+.Sh SEE ALSO
+.Xr build-tool 1 ,
+.Xr check-manpage 1 ,
+.Xr cmake 1 ,
+.Xr cmake-lint 1 ,
+.Xr options-from-manpage 1 ,
+.Xr print-utf8 1 ,
+.Xr run-mypy 1 ,
+.Xr run-shellcheck 1 ,
+.Xr shebangfix 1 ,
+.Xr figlet 6
+.\" ###### Notes ############################################################
+.Sh NOTES
+This program is part of Build-Tools.
+The latest version of Build-Tools can be found on the Build-Tools Homepage
+at
+.Lk https://www.nntb.no/\(tidreibh/build-tools/ "Build-Tools Homepage" .
+.\" ###### Authors ##########################################################
+.Sh AUTHORS
+.An Thomas Dreibholz Aq Mt thomas.dreibholz@gmail.com

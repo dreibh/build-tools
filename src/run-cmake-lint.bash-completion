@@ -1,0 +1,223 @@
+# shellcheck shell=bash
+# kate: syntax Bash;
+# ===========================================================================
+#                ____        _ _     _     _____           _
+#               | __ ) _   _(_) | __| |   |_   _|__   ___ | |___
+#               |  _ \| | | | | |/ _` |_____| |/ _ \ / _ \| / __|
+#               | |_) | |_| | | | (_| |_____| | (_) | (_) | \__ \
+#               |____/ \__,_|_|_|\__,_|     |_|\___/ \___/|_|___/
+#
+#                              --- Build-Tools ---
+#                    https://www.nntb.no/~dreibh/build-tools/
+# ===========================================================================
+#
+# Run CMake-LINT
+# Copyright (C) 2024-2027 by Thomas Dreibholz
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <http://www.gnu.org/licenses/>.
+#
+# Contact: thomas.dreibholz@gmail.com
+
+
+# ###### Complete cmake-lint executable or filesystem path ##################
+_run_cmake_lint_complete_executable()
+{
+   local optPrefix="$1"
+   local cur="$2"
+
+   if [[ -z "${optPrefix}" && "${cur}" == */* ]] ; then
+      if type -t _filedir >/dev/null ; then
+         _filedir
+      else
+         compopt -o filenames 2>/dev/null || true
+         mapfile -t COMPREPLY < <(compgen -f -- "${cur}")
+      fi
+      return 0
+   fi
+
+   local -a candidates=()
+   local cmd
+   while IFS= read -r cmd ; do
+      if [[ "${cmd}" == cmake-lint* ]] ; then
+         candidates+=( "${cmd}" )
+      fi
+   done < <(compgen -c -- "${cur}")
+
+   local pathItem
+   while IFS= read -r pathItem ; do
+      if [[ -d "${pathItem}" ]] ; then
+         candidates+=( "${pathItem}/" )
+      elif [[ -x "${pathItem}" ]] ; then
+         candidates+=( "${pathItem}" )
+      fi
+   done < <(compgen -f -- "${cur}")
+
+   if [[ ${#candidates[@]} -gt 0 ]] ; then
+      compopt -o filenames 2>/dev/null || true
+      mapfile -t COMPREPLY < <(compgen -P "${optPrefix}" -W "${candidates[*]}" -- "${cur}")
+   fi
+}
+
+
+# ###### Complete comma-separated cmake-lint diagnostic codes ###############
+_run_cmake_lint_complete_codes()
+{
+   local optPrefix="$1"
+   local rawVal="$2"
+   local -a allCodes=(
+      none
+      C0103 C0111 C0112 C0113 C0114
+      C0201 C0202
+      C0301 C0302 C0303 C0304 C0305 C0306 C0307 C0321 C0327
+      E0001 E0109 E1120 E1122 E1125 E1126
+      R0911 R0912 R0913 R0914 R0915
+      W0105 W0106
+   )
+
+   local listPrefix=""
+   local curToken="${rawVal}"
+   if [[ "${rawVal}" == *,* ]] ; then
+      listPrefix="${rawVal%,*},"
+      curToken="${rawVal##*,}"
+   fi
+
+   local used=",${listPrefix}"
+   local -a candidates=()
+   local code
+   for code in "${allCodes[@]}" ; do
+      if [[ -n "${listPrefix}" && "${code}" == "none" ]] ; then
+         continue
+      fi
+      if [[ "${used}" != *",${code},"* ]] ; then
+         candidates+=( "${code}" )
+      fi
+   done
+
+   if [[ ${#candidates[@]} -gt 0 ]] ; then
+      mapfile -t COMPREPLY < <(compgen -P "${optPrefix}${listPrefix}" -W "${candidates[*]}" -- "${curToken}")
+   fi
+}
+
+
+# ###### Bash completion for run-cmake-lint #################################
+_run_cmake_lint()
+{
+   # Based on: https://www.benningtons.net/index.php/bash-completion/
+   local cur prev words cword
+   if type -t _comp_initialize >/dev/null ; then
+      _comp_initialize -n = || return
+   elif type -t _init_completion >/dev/null ; then
+      _init_completion -n = || return
+   else
+      # Manual initialization for older bash completion versions:
+      COMPREPLY=()
+      cur="${COMP_WORDS[COMP_CWORD]}"
+      prev="${COMP_WORDS[COMP_CWORD-1]}"
+      words=( "${COMP_WORDS[@]}" )
+      cword="${COMP_CWORD}"
+   fi
+
+   local opts="
+-h
+--help
+-v
+--version
+-c
+--cmake-lint
+-d
+--disabled-codes
+-k
+--keep-going
+-q
+--quiet
+"
+
+   # ====== Check for terminal help/version flags or "--" ===================
+   local i afterDoubleDash=0
+   for (( i = 1; i < cword; i++ )) ; do
+      case "${words[i]}" in
+         --)
+            afterDoubleDash=1
+            break
+            ;;
+         -h | --help | -v | --version)
+            return 0
+            ;;
+         -c | --cmake-lint | -d | --disabled-codes)
+            i=$((i + 1))
+            ;;
+      esac
+   done
+
+   # ====== Complete option arguments and switches ==========================
+   local val
+   if (( ! afterDoubleDash )) ; then
+      case "${cur}" in
+         --cmake-lint=*)
+            val="${cur#*=}"
+            if [[ "${COMP_WORDBREAKS}" == *=* ]] ; then
+               _run_cmake_lint_complete_executable "" "${val}"
+            else
+               _run_cmake_lint_complete_executable "--cmake-lint=" "${val}"
+            fi
+            return 0
+            ;;
+         -c?*)
+            _run_cmake_lint_complete_executable "-c" "${cur#-c}"
+            return 0
+            ;;
+         --disabled-codes=*)
+            val="${cur#*=}"
+            if [[ "${COMP_WORDBREAKS}" == *=* ]] ; then
+               _run_cmake_lint_complete_codes "" "${val}"
+            else
+               _run_cmake_lint_complete_codes "--disabled-codes=" "${val}"
+            fi
+            return 0
+            ;;
+         -d?*)
+            _run_cmake_lint_complete_codes "-d" "${cur#-d}"
+            return 0
+            ;;
+      esac
+
+      case "${prev}" in
+         -c | --cmake-lint)
+            _run_cmake_lint_complete_executable "" "${cur}"
+            return 0
+            ;;
+         -d | --disabled-codes)
+            _run_cmake_lint_complete_codes "" "${cur}"
+            return 0
+            ;;
+      esac
+
+      if [[ "${cur}" == -* ]] ; then
+         mapfile -t COMPREPLY < <(compgen -W "${opts}" -- "${cur}")
+         return 0
+      fi
+   fi
+
+   # ====== Complete file and directory operands ============================
+   if type -t _filedir >/dev/null ; then
+      _filedir
+   else
+      compopt -o filenames 2>/dev/null || true
+      mapfile -t COMPREPLY < <(compgen -f -- "${cur}")
+   fi
+
+   return 0
+}
+
+complete -F _run_cmake_lint run-cmake-lint
