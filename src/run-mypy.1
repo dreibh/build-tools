@@ -28,7 +28,7 @@
 .\" Contact: thomas.dreibholz@gmail.com
 .\"
 .\" ###### Setup ############################################################
-.Dd December 11, 2026
+.Dd December 12, 2026
 .Dt RUN-MYPY 1
 .Os
 .\" ###### Name #############################################################
@@ -39,9 +39,13 @@
 .Sh SYNOPSIS
 .Nm run-mypy
 .Op Fl k | Fl -keep-going
+.br
 .Op Fl m Ar executable | Fl -mypy Ar executable
+.br
 .Op Fl p Ar interpreter | Fl -python Ar interpreter
+.br
 .Op Fl q | Fl -quiet
+.br
 .Op Ar path ...
 .Nm run-mypy
 .Op Fl h | Fl -help
@@ -59,8 +63,7 @@ using
 .Fl -non-interactive ,
 .Fl -ignore-missing-imports ,
 and
-.Fl -show-traceback
-[cite: 19].
+.Fl -show-traceback .
 .Pp
 When invoked without
 .Ar path
@@ -91,11 +94,11 @@ banner via
 (unless
 .Fl q
 is specified), followed by a summary banner indicating overall success or
-failure[cite: 19].
+failure.
 .\" ###### Options ##########################################################
 .Sh OPTIONS
-The following options are available:
-.Bl -tag -width 24n
+The following options and operands are supported:
+.Bl -tag -width 4n
 .It Fl k , Fl -keep-going
 Continue checking all remaining scripts after a type-check failure instead of
 aborting on the first failing script, and exit with a non-zero status at the
@@ -148,7 +151,10 @@ suppressing per-file banners:
 .Pp
 Run strict type checks against a specific virtual environment:
 .Pp
-.Dl $ run-mypy --python .venv/bin/python3 --mypy .venv/bin/mypy build-tool
+.Bd -literal -offset indent
+$ run-mypy --python .venv/bin/python3 \e
+      --mypy .venv/bin/mypy build-tool
+.Ed
 .\" ###### See also #########################################################
 .Sh SEE ALSO
 .Xr build-tool 1 ,
@@ -157,6 +163,8 @@ Run strict type checks against a specific virtual environment:
 .Xr options-from-manpage 1 ,
 .Xr print-utf8 1 ,
 .Xr python3 1 ,
+.Xr run-cmake-lint 1 ,
+.Xr run-shellcheck 1 ,
 .Xr shebangfix 1 ,
 .Xr figlet 6
 .\" ###### Notes ############################################################

@@ -28,7 +28,7 @@
 .\" Contact: thomas.dreibholz@gmail.com
 .\"
 .\" ###### Setup ############################################################
-.Dd December 9, 2026
+.Dd December 12, 2026
 .Dt SHEBANGFIX 1
 .Os
 .\" ###### Name #############################################################
@@ -71,7 +71,12 @@ are rewritten:
 Hardcoded
 .Xr bash 1
 shebangs
-.Pq such as Ql #!/bin/bash No or Ql #!/usr/local/bin/bash
+.Po
+such as
+.Ql #!/bin/bash
+or
+.Ql #!/usr/local/bin/bash
+.Pc
 are rewritten to
 .Ql #!/usr/bin/env bash .
 Because passing flags on a
@@ -123,7 +128,7 @@ permissions and atomically replaced only when content changes.
 .\" ###### Options ##########################################################
 .Sh OPTIONS
 The following options and operands are supported:
-.Bl -tag -width 12n
+.Bl -tag -width 4n
 .It Fl n , Fl -dry-run
 Report which files would be modified and show the resulting shebang (and any
 extracted
@@ -162,9 +167,14 @@ repository:
 .Dl $ find . -type f -perm -u+x -print0 | xargs -0 -r shebangfix
 .\" ###### See also #########################################################
 .Sh SEE ALSO
+.Xr awk 1 ,
 .Xr bash 1 ,
+.Xr build-tool 1 ,
 .Xr env 1 ,
 .Xr find 1 ,
+.Xr run-cmake-lint 1 ,
+.Xr run-mypy 1 ,
+.Xr run-shellcheck 1 ,
 .Xr xargs 1
 .\" ###### Notes ############################################################
 .Sh NOTES

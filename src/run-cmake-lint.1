@@ -58,10 +58,7 @@ discovers
 .Pa CMakeLists.txt
 files and validates each file with
 .Xr cmake-lint 1
-(from
-.Sy cmakelang
-/
-.Sy cmake-format )
+.Pq from Sy cmakelang No / Sy cmake-format
 using
 .Fl -suppress-decorations .
 .Pp
@@ -98,7 +95,7 @@ is specified), followed by a summary banner indicating overall success or
 failure.
 .\" ###### Options ##########################################################
 .Sh OPTIONS
-The following options and operands are available:
+The following options and operands are supported:
 .Bl -tag -width 4n
 .It Fl c Ar executable , Fl -cmake-lint Ar executable
 Use the specified
@@ -156,7 +153,7 @@ Run with all
 .Xr cmake-lint 1
 rules enabled on a specific CMake file:
 .Pp
-.Dl $ run-cmake-lint --disabled-codes none cmake/Modules/FindSCTP.cmake
+.Dl $ run-cmake-lint --disabled-codes none cmake/FindSCTP.cmake
 .\" ###### See also #########################################################
 .Sh SEE ALSO
 .Xr build-tool 1 ,

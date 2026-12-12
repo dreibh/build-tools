@@ -28,7 +28,7 @@
 .\" Contact: thomas.dreibholz@gmail.com
 .\"
 .\" ###### Setup ############################################################
-.Dd December 9, 2026
+.Dd December 12, 2026
 .Dt UPDATE-USAGE-FROM-MANPAGE 1
 .Os
 .\" ###### Name #############################################################
@@ -66,11 +66,28 @@ and probing for C++
 C
 .Pq Pa .c ,
 Python
-.Pq Pa .py No or a Ql python No shebang ,
+.Po
+.Pa .py
+or a
+.Ql python
+shebang
+.Pc ,
 Perl
-.Pq Pa .pl No or a Ql perl No shebang ,
+.Po
+.Pa .pl
+or a
+.Ql perl
+shebang
+.Pc ,
 GNU R
-.Pq Pa .R , .r , No or an Ql Rscript Ns / Ns Ql R No shebang ,
+.Po
+.Pa .R , .r ,
+or an
+.Ql Rscript
+or
+.Ql R
+shebang
+.Pc ,
 or POSIX/Bash shell
 .Pq Pa .sh , .bash , No or a shell shebang
 files.
@@ -117,7 +134,7 @@ files are cleaned up automatically upon completion or abort.
 .\" ###### Options ##########################################################
 .Sh OPTIONS
 The following options and operands are supported:
-.Bl -tag -width 12n
+.Bl -tag -width 4n
 .It Fl h , Fl -help
 Display command-line usage information and exit.
 .It Ar manpage ...
@@ -154,13 +171,21 @@ blocks for all manual pages in a directory:
 .Dl $ update-usage-from-manpage src/*.1
 .\" ###### See also #########################################################
 .Sh SEE ALSO
+.Xr check-manpage 1 ,
 .Xr diff 1 ,
 .Xr gettext 1 ,
 .Xr make 1 ,
 .Xr options-from-manpage 1 ,
 .Xr print-utf8 1 ,
 .Xr text-block 1 ,
+.Xr update-manpage-date 1 ,
 .Xr mdoc 7
+.\" ###### Notes ############################################################
+.Sh NOTES
+This program is part of Build-Tools.
+The latest version of Build-Tools can be found on the Build-Tools Homepage
+at
+.Lk https://www.nntb.no/\(tidreibh/build-tools/ "Build-Tools Homepage" .
 .\" ###### Authors ##########################################################
 .Sh AUTHORS
 .An Thomas Dreibholz Aq Mt thomas.dreibholz@gmail.com

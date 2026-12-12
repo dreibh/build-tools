@@ -28,7 +28,7 @@
 .\" Contact: thomas.dreibholz@gmail.com
 .\"
 .\" ###### Setup ############################################################
-.Dd December 11, 2026
+.Dd December 12, 2026
 .Dt BUILD-TOOL 1
 .Os
 .\" ###### Name #############################################################
@@ -137,7 +137,7 @@ checks.
 .\" ###### Commands #########################################################
 .Sh COMMANDS
 The first positional argument selects the subcommand to execute:
-.Bl -tag -width 24n
+.Bl -tag -width 4n
 .It Cm info
 Parse
 .Pa packaging.conf
@@ -231,7 +231,7 @@ otherwise) and architecture, sign the resulting RPMs, and run
 .\" ###### Options ##########################################################
 .Sh OPTIONS
 The following options are supported depending on the selected subcommand:
-.Bl -tag -width 24n
+.Bl -tag -width 4n
 .It Fl -summary Ar file , Fl -summary Ns = Ns Ar file
 Write a machine-readable summary of generated artifact paths (source tarballs,
 signatures,
@@ -270,7 +270,7 @@ Print the program version and exit.
 .El
 .\" ###### Files ############################################################
 .Sh FILES
-.Bl -tag -width 28n
+.Bl -tag -width 4n
 .It Pa packaging.conf
 Project packaging configuration file in the working directory defining
 .Va MAINTAINER ,
@@ -355,7 +355,10 @@ Build unsigned binary RPM packages for
 on
 .Ql x86_64 :
 .Pp
-.Dl $ build-tool build-rpm --skip-signing --architecture x86_64 fedora-45
+.Bd -literal -offset indent
+$ build-tool build-rpm --skip-signing \e
+      --architecture x86_64 fedora-45
+.Ed
 .\" ###### See also #########################################################
 .Sh SEE ALSO
 .Xr blhc 1 ,
@@ -364,10 +367,12 @@ on
 .Xr gpg 1 ,
 .Xr lintian 1 ,
 .Xr lrc 1 ,
+.Xr make-ppa 1 ,
 .Xr mock 1 ,
 .Xr options-from-manpage 1 ,
 .Xr rpmlint 1 ,
 .Xr shebangfix 1 ,
+.Xr update-manpage-date 1 ,
 .Xr update-usage-from-manpage 1 ,
 .Xr version-bump 1 ,
 .Xr pbuilder 8 ,

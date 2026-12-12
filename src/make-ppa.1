@@ -28,7 +28,7 @@
 .\" Contact: thomas.dreibholz@gmail.com
 .\"
 .\" ###### Setup ############################################################
-.Dd December 11, 2026
+.Dd December 12, 2026
 .Dt MAKE-PPA 1
 .Os
 .\" ###### Name #############################################################
@@ -121,7 +121,7 @@ via
 .\" ###### Options ##########################################################
 .Sh OPTIONS
 The following options and target keywords are supported:
-.Bl -tag -width 24n
+.Bl -tag -width 4n
 .It Fl n , Fl -dry-run
 Build the requested source packages via
 .Xr build-tool 1
@@ -178,7 +178,7 @@ presence).
 .El
 .\" ###### Files ############################################################
 .Sh FILES
-.Bl -tag -width 28n
+.Bl -tag -width 4n
 .It Pa packaging.conf
 Project packaging configuration file in the working directory.
 For
@@ -233,7 +233,10 @@ upload commands without uploading:
 Upload Ubuntu packages to a testing PPA and submit the SRPM to a testing COPR
 project:
 .Pp
-.Dl $ make-ppa --dput-target-ubuntu ppa:dreibh/test --dput-target-copr test
+.Bd -literal -offset indent
+$ make-ppa --dput-target-ubuntu ppa:dreibh/test \e
+      --dput-target-copr test
+.Ed
 .\" ###### See also #########################################################
 .Sh SEE ALSO
 .Xr build-tool 1 ,

@@ -1,7 +1,7 @@
 .\" ===========================================================================
 .\"                ____        _ _     _     _____           _
 .\"               | __ ) _   _(_) | __| |   |_   _|__   ___ | |___
-#.\"               |  _ \| | | | | |/ _` |_____| |/ _ \ / _ \| / __|
+.\"               |  _ \| | | | | |/ _` |_____| |/ _ \ / _ \| / __|
 .\"               | |_) | |_| | | | (_| |_____| | (_) | (_) | \__ \
 .\"               |____/ \__,_|_|_|\__,_|     |_|\___/ \___/|_|___/
 .\"
@@ -28,7 +28,7 @@
 .\" Contact: thomas.dreibholz@gmail.com
 .\"
 .\" ###### Setup ############################################################
-.Dd December 11, 2026
+.Dd December 12, 2026
 .Dt RUN-SHELLCHECK 1
 .Os
 .\" ###### Name #############################################################
@@ -39,9 +39,13 @@
 .Sh SYNOPSIS
 .Nm run-shellcheck
 .Op Fl k | Fl -keep-going
+.br
 .Op Fl q | Fl -quiet
+.br
 .Op Fl s Ar executable | Fl -shellcheck Ar executable
+.br
 .Op Fl S Ar severity | Fl -severity Ar severity
+.br
 .Op Ar path ...
 .Nm run-shellcheck
 .Op Fl h | Fl -help
@@ -95,8 +99,8 @@ is specified), followed by a summary banner indicating overall success or
 failure.
 .\" ###### Options ##########################################################
 .Sh OPTIONS
-The following options are available:
-.Bl -tag -width 26n
+The following options and operands are supported:
+.Bl -tag -width 4n
 .It Fl k , Fl -keep-going
 Continue checking all remaining scripts after a validation failure instead of
 aborting on the first failing script, and exit with a non-zero status at the
@@ -143,7 +147,10 @@ directory:
 Check all scripts across two directories without stopping at the first failure,
 reporting only warnings and errors:
 .Pp
-.Dl $ run-shellcheck --keep-going --severity warning scripts/ packaging/
+.Bd -literal -offset indent
+$ run-shellcheck --keep-going --severity warning \e
+      scripts/ packaging/
+.Ed
 .Pp
 Validate specific scripts quietly without per-file banners:
 .Pp
@@ -154,6 +161,7 @@ Validate specific scripts quietly without per-file banners:
 .Xr check-manpage 1 ,
 .Xr options-from-manpage 1 ,
 .Xr print-utf8 1 ,
+.Xr run-cmake-lint 1 ,
 .Xr run-mypy 1 ,
 .Xr shebangfix 1 ,
 .Xr shellcheck 1 ,
