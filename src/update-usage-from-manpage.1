@@ -41,6 +41,8 @@
 .Ar manpage ...
 .Nm update-usage-from-manpage
 .Op Fl h | Fl -help
+.Nm update-usage-from-manpage
+.Op Fl v | Fl -version
 .\" ###### Description ######################################################
 .Sh DESCRIPTION
 .Nm
@@ -136,7 +138,9 @@ files are cleaned up automatically upon completion or abort.
 The following options and operands are supported:
 .Bl -tag -width 4n
 .It Fl h , Fl -help
-Display command-line usage information and exit.
+Print command-line usage information and exit.
+.It Fl v , Fl -version
+Print the program version and exit.
 .It Ar manpage ...
 One or more
 .Xr mdoc 7

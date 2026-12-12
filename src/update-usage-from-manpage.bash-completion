@@ -45,9 +45,7 @@ _update_usage_from_manpage()
       cur="${COMP_WORDS[COMP_CWORD]}"
       # shellcheck disable=SC2034
       prev="${COMP_WORDS[COMP_CWORD-1]}"
-      # shellcheck disable=SC2034,SC2124
-      words="${COMP_WORDS[@]}"
-      # shellcheck disable=SC2034
+      words=( "${COMP_WORDS[@]}" )
       cword="${COMP_CWORD}"
    fi
 
@@ -55,13 +53,26 @@ _update_usage_from_manpage()
    local opts="
 -h
 --help
+-v
+--version
 "
 
-   if [[ "${COMP_CWORD}" -gt 1 && ( "${COMP_WORDS[1]}" == "-h" || "${COMP_WORDS[1]}" == "--help" ) ]] ; then
-      return 0
-   fi
+   # ====== Check for terminal help/version flags or "--" ===================
+   local i afterDoubleDash=0
+   for (( i = 1; i < cword; i++ )) ; do
+      case "${words[i]}" in
+         --)
+            afterDoubleDash=1
+            break
+            ;;
+         -h | --help | -v | --version)
+            return 0
+            ;;
+      esac
+   done
 
-   if [[ "${COMP_CWORD}" -eq 1 && "${cur}" == -* ]] ; then
+   # ====== Option switches =================================================
+   if (( ! afterDoubleDash )) && [[ "${cur}" == -* ]] ; then
       mapfile -t COMPREPLY < <(compgen -W "${opts}" -- "${cur}")
       return 0
    fi

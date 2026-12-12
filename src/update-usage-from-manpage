@@ -28,15 +28,21 @@
 #
 # Contact: thomas.dreibholz@gmail.com
 
+# Bash options:
 set -euo pipefail
 
 
 DIRNAME="$(cd "$(dirname "$0")" && pwd)"
 export PATH="${DIRNAME}:${PATH}"
 
-DIFF_OPTS=( )
+# Split marker literals so text-block and sed never match these lines when
+# update-usage-from-manpage is run on itself:
+USAGE_BEGIN_TAG="BEGIN-OF-""USAGE-BLOCK"
+USAGE_END_TAG="END-OF-""USAGE-BLOCK"
+
+DIFF_CMD=( diff )
 if diff --color=auto /dev/null /dev/null >/dev/null 2>&1 ; then
-   DIFF_OPTS+=( "--color=auto" )
+   DIFF_CMD+=( "--color=auto" )
 fi
 
 currentUsageFile=""
@@ -44,6 +50,7 @@ currentUpdatedFile=""
 
 
 # ###### Clean up temporary files ###########################################
+# shellcheck disable=SC2317
 cleanup()
 {
    if [ -n "${currentUsageFile}" ] && [ -e "${currentUsageFile}" ] ; then
@@ -55,43 +62,162 @@ cleanup()
 }
 
 
+# ###### Version ############################################################
+version () {
+   echo "update-usage-from-manpage @PROJECT_VERSION_MAJOR@.@PROJECT_VERSION_MINOR@.@PROJECT_VERSION_PATCH@"
+   exit 0
+}
+
+
+# ------ BEGIN-OF-USAGE-BLOCK ------
+# ###### Usage ##############################################################
+usage () {
+   local program="$1"
+   local exitCode="$2"
+   local header=$'\x1b[4m'
+   local cmd=$'\x1b[1m'
+   local opt=$'\x1b[1m'
+   local arg=$'\x1b[4m'
+   local syn=$'\x1b[1m'
+   local reset=$'\x1b[0m'
+   local progname="${program##*/}"
+   local manpage="${cmd}${progname%.*}${reset}"
+   local homepage=$'[\x1b[1m\x1b]8;;@PROJECT_HOMEPAGE_URL@\a@PROJECT_HOMEPAGE_URL@\a\x1b]8;;\a\x1b[0m]'
+   local repository=$'[\x1b[1m\x1b]8;;@PROJECT_SOURCE_URL@\a@PROJECT_SOURCE_URL@\a\x1b]8;;\a\x1b[0m]'
+   cat >&2 <<EOF
+${header}Usage:${reset}
+${cmd}${program}${reset} ${arg}manpage${reset} ...
+${cmd}${program}${reset}
+	${syn}[${reset}${opt}-h${reset} ${syn}|${reset} ${opt}--help${reset}${syn}]${reset}
+${cmd}${program}${reset}
+	${syn}[${reset}${opt}-v${reset} ${syn}|${reset} ${opt}--version${reset}${syn}]${reset}
+
+EOF
+   printf >&2 "For further information, see the man page for %s, read the documentation at %s, examine the source code at %s, or consult your favourite LLM.\n" \
+      "${manpage}" "${homepage}" "${repository}"
+   exit "${exitCode}"
+}
+# ------ END-OF-USAGE-BLOCK ------
+
+
 # ###### Strip existing usage block before scanning source ##################
 stripUsageBlock()
 {
    local file="$1"
-   sed '/BEGIN-OF-USAGE-BLOCK/,/END-OF-USAGE-BLOCK/d' "${file}"
+   sed "/${USAGE_BEGIN_TAG}/,/${USAGE_END_TAG}/d" "${file}"
 }
 
 
-trap cleanup EXIT INT TERM
 
-if [ $# -lt 1 ] ; then
-   echo >&2 "Usage: $0 [-h|--help] manpage [...]"
+# ###### Main program #######################################################
+trap cleanup EXIT
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 143' TERM
+
+# ====== Handle arguments ===================================================
+UNAME="$(uname)"
+case "${UNAME}" in
+   FreeBSD)
+      GETOPT="$(PATH="/usr/local/bin:${PATH}" command -v getopt || true)"
+      ;;
+   NetBSD)
+      GETOPT="$(PATH="/usr/pkg/bin:${PATH}" command -v getopt || true)"
+      ;;
+   OpenBSD)
+      GETOPT="$(command -v gnugetopt || true)"
+      ;;
+   SunOS)
+      GETOPT="$(PATH="/usr/gnu/bin:${PATH}" command -v getopt || true)"
+      ;;
+   Darwin)
+      GETOPT="$(env PATH="/opt/homebrew/opt/gnu-getopt/bin:/usr/local/opt/gnu-getopt/bin:/opt/local/bin:${PATH}" command -v getopt || true)"
+      ;;
+   *)
+      GETOPT="$(command -v getopt || true)"
+      ;;
+esac
+getoptStatus=0
+if [ -n "${GETOPT}" ] ; then
+   "${GETOPT}" -T >/dev/null 2>&1 || getoptStatus=$?
+fi
+if [ -z "${GETOPT}" ] || [ "${getoptStatus}" -ne 4 ] ; then
+   echo >&2 "ERROR: Enhanced/GNU getopt is required!"
    exit 1
 fi
-if [ "$1" == "-h" ] || [ "$1" == "--help" ] ; then
-   echo "Usage: $0 [-h|--help] manpage [...]"
-   exit 0
+
+if ! parsedOptions="$("${GETOPT}" -o hv --long help,version -a -- "$@")" ; then
+   usage "$0" 1
 fi
 
+eval set -- "${parsedOptions}"
+while [ $# -gt 0 ] ; do
+   case "$1" in
+      -h | --help)
+         usage "$0" 0
+         ;;
+      -v | --version)
+         version
+         ;;
+      --)
+         shift
+         break
+         ;;
+   esac
+   shift
+done
+
+if [ $# -lt 1 ] ; then
+   usage "$0" 1
+fi
+
+
+# ====== Check required tools ===============================================
+OPTIONS_FROM_MANPAGE="$(command -v options-from-manpage || true)"
+if [ -z "${OPTIONS_FROM_MANPAGE}" ] || [ ! -x "${OPTIONS_FROM_MANPAGE}" ] ; then
+   echo >&2 "ERROR: options-from-manpage not found!"
+   exit 1
+fi
+if ! command -v print-utf8 >/dev/null 2>&1 || ! command -v text-block >/dev/null 2>&1 ; then
+   echo >&2 "ERROR: Print-UTF8 and Text-Block (from System-Tools) are required! Try:"
+   echo >&2 " * Ubuntu:  sudo apt-add-repository -sy ppa:dreibh/ppa"
+   echo >&2 "           sudo apt install -y td-system-tools"
+   echo >&2 " * Fedora:  sudo dnf copr enable -y dreibh/ppa"
+   echo >&2 "           sudo dnf install -y td-system-tools"
+   echo >&2 " * FreeBSD: sudo pkg install -y td-system-tools"
+   echo >&2 " * See https://www.nntb.no/~dreibh/system-tools/#binary-package-installation for other systems!"
+   exit 1
+fi
+
+
+# ====== Process manpages ===================================================
 while [ $# -gt 0 ] ; do
    manpage="$1"
    shift
    print-utf8 -n -s "\e[34m====== ${manpage} " "=" "=\e[0m"
 
-   if [ ! -f "${manpage}" ] ; then
+   safeManpage="${manpage}"
+   if [[ "${safeManpage}" != */* ]] ; then
+      safeManpage="./${safeManpage}"
+   fi
+
+   if [ ! -f "${safeManpage}" ] ; then
       echo >&2 "ERROR: Manpage ${manpage} not found!"
       exit 1
    fi
 
    # ====== Find the program ================================================
-   directory="$(dirname "${manpage}")"
-   program="$(basename "${manpage}")"
+   directory="$(dirname "${safeManpage}")"
+   program="$(basename "${safeManpage}")"
    program="${program%.*}"
 
    firstLine=""
-   if [ -f "${directory}/${program}" ] ; then
-      IFS= read -r firstLine < "${directory}/${program}" || true
+   if [ -f "${directory}/${program}" ] && [ -r "${directory}/${program}" ] ; then
+      magic=""
+      IFS= LC_ALL=C read -r -n 2 -d '' magic < "${directory}/${program}" || true
+      if [ "${magic}" == "#!" ] ; then
+         IFS= LC_ALL=C read -r firstLine < "${directory}/${program}" || true
+         firstLine="${firstLine%$'\r'}"
+      fi
    fi
 
    # ====== Set the options =================================================
@@ -102,7 +228,7 @@ while [ $# -gt 0 ] ; do
       if [ -f "${directory}/${program}.${ext}" ] ; then
          source="${program}.${ext}"
          options+=( "-F" "usage-c++" )
-         if grep -qE "^[ \t]*#[ \t]*include[ \t]*<boost/program_options\.hpp>" "${directory}/${source}" ; then
+         if grep -E "^[[:blank:]]*#[[:blank:]]*include[[:blank:]]*<boost/program_options\.hpp>" "${directory}/${source}" >/dev/null ; then
             options+=( "--with-boost" )
          fi
          break
@@ -136,7 +262,7 @@ while [ $# -gt 0 ] ; do
          fi
          options+=( "-F" "usage-r" )
          type="r"
-      elif [ -f "${directory}/${program}.sh" ] || [ -f "${directory}/${program}.bash" ] || [[ "${firstLine}" =~ ^#!.*(sh|bash|dash|ksh|zsh) ]] ; then
+      elif [ -f "${directory}/${program}.sh" ] || [ -f "${directory}/${program}.bash" ] || [[ "${firstLine}" =~ ^#![[:space:]]*(/[^[:space:]]*/env[[:space:]]+([^[:space:]]+[[:space:]]+)*)?(/[^[:space:]]*/)?(bash|sh|dash|ksh|zsh|ash)([[:space:]]|$) ]] ; then
          source="${program}"
          if [ -f "${directory}/${program}.sh" ] ; then
             source="${program}.sh"
@@ -152,29 +278,33 @@ while [ $# -gt 0 ] ; do
    fi
 
    sourcePath="${directory}/${source}"
+   strippedSource="$(stripUsageBlock "${sourcePath}")"
+
+   # Bracket-escaped keywords (e.g. [T]EXTDOMAIN) prevent self-matching when
+   # update-usage-from-manpage inspects its own source file:
    case "${type}" in
       python)
-         if stripUsageBlock "${sourcePath}" | grep -qE "^[ \t]*(import[ \t]+gettext|from[ \t]+gettext[ \t]+import)\b|\b(bindtextdomain|textdomain)\b" ; then
+         if grep -E "^[[:blank:]]*(import[[:blank:]]+[g]ettext|from[[:blank:]]+[g]ettext[[:blank:]]+import)([^[:alnum:]_]|$)|(^|[^[:alnum:]_])([b]indtextdomain|[t]extdomain)([^[:alnum:]_]|$)" >/dev/null <<< "${strippedSource}" ; then
             options+=( "--with-gettext" )
          fi
          ;;
       perl)
-         if stripUsageBlock "${sourcePath}" | grep -qE "\b(Locale::gettext|bindtextdomain|textdomain)\b" ; then
+         if grep -E "(^|[^[:alnum:]_])([L]ocale::gettext|[b]indtextdomain|[t]extdomain)([^[:alnum:]_]|$)" >/dev/null <<< "${strippedSource}" ; then
             options+=( "--with-gettext" )
          fi
          ;;
       shell)
-         if stripUsageBlock "${sourcePath}" | grep -qE "\b(TEXTDOMAIN|bindtextdomain|textdomain)\b|gettext\.sh" ; then
+         if grep -E "(^|[^[:alnum:]_])([T]EXTDOMAIN|[b]indtextdomain|[t]extdomain)([^[:alnum:]_]|$)|gettext[.][s]h" >/dev/null <<< "${strippedSource}" ; then
             options+=( "--with-gettext" )
          fi
          ;;
       r)
-         if stripUsageBlock "${sourcePath}" | grep -qE "\b(bindtextdomain|gettext|gettextf)\b" ; then
+         if grep -E "(^|[^[:alnum:]_])([b]indtextdomain|[g]ettext|[g]ettextf)([^[:alnum:]_]|$)" >/dev/null <<< "${strippedSource}" ; then
             options+=( "--with-gettext" )
          fi
          ;;
       *)
-         if stripUsageBlock "${sourcePath}" | grep -qE "#[ \t]*include[ \t]*<libintl\.h>|\b(bindtextdomain|textdomain|dgettext|gettext)\b" ; then
+         if grep -E "#[[:blank:]]*include[[:blank:]]*<libintl\.h>|(^|[^[:alnum:]_])([b]indtextdomain|[t]extdomain|[d]gettext|[g]ettext)([^[:alnum:]_]|$)" >/dev/null <<< "${strippedSource}" ; then
             options+=( "--with-gettext" )
          fi
          ;;
@@ -182,27 +312,29 @@ while [ $# -gt 0 ] ; do
 
    # ====== Run the options extraction script ===============================
    echo "Options: ${options[*]}"
-   "${DIRNAME}/options-from-manpage" \
-      "${manpage}" -F syntax
+   "${OPTIONS_FROM_MANPAGE}" \
+      "${safeManpage}" -F syntax
 
    currentUsageFile="${sourcePath}.usage"
    currentUpdatedFile="${sourcePath}.updated"
 
-   "${DIRNAME}/options-from-manpage" \
-      "${manpage}" "${options[@]}" --with-block-tags \
+   "${OPTIONS_FROM_MANPAGE}" \
+      "${safeManpage}" "${options[@]}" --with-block-tags \
       >"${currentUsageFile}"
 
    # ====== Apply update ====================================================
+   cp -p "${sourcePath}" "${currentUpdatedFile}"
+   chmod u+w "${currentUpdatedFile}"
    text-block \
       -i "${sourcePath}" \
       -o "${currentUpdatedFile}" \
       --replace "${currentUsageFile}" \
-      -b 'BEGIN-OF-USAGE-BLOCK' -e 'END-OF-USAGE-BLOCK' \
+      -b "${USAGE_BEGIN_TAG}" -e "${USAGE_END_TAG}" \
       --full-tag-lines --include-tags \
       --min-actions 1 --max-actions 1
 
    diffStatus=0
-   diff "${DIFF_OPTS[@]}" "${sourcePath}" "${currentUpdatedFile}" || diffStatus=$?
+   "${DIFF_CMD[@]}" "${sourcePath}" "${currentUpdatedFile}" || diffStatus=$?
    if [ "${diffStatus}" -gt 1 ] ; then
       echo >&2 "ERROR: diff failed for ${sourcePath}!"
       exit 1
@@ -214,7 +346,7 @@ while [ $# -gt 0 ] ; do
          read -r applyChanges || applyChanges="no"
       fi
       if [ "${applyChanges}" == "yes" ] || [ "${applyChanges}" == "y" ] ; then
-         mv "${currentUpdatedFile}" "${sourcePath}"
+         mv -f "${currentUpdatedFile}" "${sourcePath}"
          if [ "${type}" == "shell" ] || [ "${type}" == "python" ] || [ "${type}" == "perl" ] || [ "${type}" == "r" ] ; then
             chmod +x "${sourcePath}"
             "${sourcePath}" -h
