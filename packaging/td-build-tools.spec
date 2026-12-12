@@ -1,5 +1,5 @@
 Name: td-build-tools
-Version: 0.4.5
+Version: 0.5.0
 Release: 1
 Summary: Metapackage for build tools
 License: GPL-3.0-or-later
@@ -192,6 +192,8 @@ This package contains tools for the processing and checking of source files:
 
 
 %changelog
+* Sat Dec 12 2026 Thomas Dreibholz <thomas.dreibholz@gmail.com> - 0.5.0-1
+- New upstream release.
 * Mon Aug 31 2026 Thomas Dreibholz <thomas.dreibholz@gmail.com> - 0.4.5-1
 - New upstream release.
 * Fri Jul 31 2026 Thomas Dreibholz <thomas.dreibholz@gmail.com> - 0.4.4-1
