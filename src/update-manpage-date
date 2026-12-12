@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # ===========================================================================
-#              ____        _ _     _     _____           _
-#             | __ ) _   _(_) | __| |   |_   _|__   ___ | |___
-#             |  _ \| | | | | |/ _` |_____| |/ _ \ / _ \| / __|
-#             | |_) | |_| | | | (_| |_____| | (_) | (_) | \__ \
-#             |____/ \__,_|_|_|\__,_|     |_|\___/ \___/|_|___/
+#                ____        _ _     _     _____           _
+#               | __ ) _   _(_) | __| |   |_   _|__   ___ | |___
+#               |  _ \| | | | | |/ _` |_____| |/ _ \ / _ \| / __|
+#               | |_) | |_| | | | (_| |_____| | (_) | (_) | \__ \
+#               |____/ \__,_|_|_|\__,_|     |_|\___/ \___/|_|___/
 #
-#                             --- Build-Tools ---
-#                   https://www.nntb.no/~dreibh/build-tools/
+#                              --- Build-Tools ---
+#                    https://www.nntb.no/~dreibh/build-tools/
 # ===========================================================================
 #
 # Packaging Scripts
@@ -32,11 +32,267 @@
 set -euo pipefail
 
 
-today="$(LC_ALL=C.UTF-8 date +"%B %d, %Y" | sed -e "s/ 0/ /")"
-# echo "${today}"
+currentTmpDir=""
+targetDate=""
 
+
+# ###### Clean up temporary directory #######################################
+# shellcheck disable=SC2317
+cleanup()
+{
+   if [ -n "${currentTmpDir}" ] && [ -d "${currentTmpDir}" ] ; then
+      rm -rf "${currentTmpDir}"
+   fi
+   currentTmpDir=""
+}
+
+
+# ###### Version ############################################################
+version () {
+   echo "update-manpage-date @PROJECT_VERSION_MAJOR@.@PROJECT_VERSION_MINOR@.@PROJECT_VERSION_PATCH@"
+   exit 0
+}
+
+
+# ------ BEGIN-OF-USAGE-BLOCK ------
+# ###### Usage ##############################################################
+usage () {
+   local program="$1"
+   local exitCode="$2"
+   local header=$'\x1b[4m'
+   local cmd=$'\x1b[1m'
+   local opt=$'\x1b[1m'
+   local arg=$'\x1b[4m'
+   local syn=$'\x1b[1m'
+   local reset=$'\x1b[0m'
+   local progname="${program##*/}"
+   local manpage="${cmd}${progname%.*}${reset}"
+   local homepage=$'[\x1b[1m\x1b]8;;@PROJECT_HOMEPAGE_URL@\a@PROJECT_HOMEPAGE_URL@\a\x1b]8;;\a\x1b[0m]'
+   local repository=$'[\x1b[1m\x1b]8;;@PROJECT_SOURCE_URL@\a@PROJECT_SOURCE_URL@\a\x1b]8;;\a\x1b[0m]'
+   cat >&2 <<EOF
+${header}Usage:${reset}
+${cmd}${program}${reset}
+	${syn}[${reset}${opt}-d${reset} ${arg}date${reset} ${syn}|${reset} ${opt}--date${reset} ${arg}date${reset}${syn}]${reset}
+	${syn}[${reset}${opt}-n${reset} ${syn}|${reset} ${opt}--dry-run${reset}${syn}]${reset}
+	${syn}[${reset}${opt}-q${reset} ${syn}|${reset} ${opt}--quiet${reset}${syn}]${reset}
+	${arg}manpage${reset} ...
+${cmd}${program}${reset}
+	${syn}[${reset}${opt}-h${reset} ${syn}|${reset} ${opt}--help${reset}${syn}]${reset}
+${cmd}${program}${reset}
+	${syn}[${reset}${opt}-v${reset} ${syn}|${reset} ${opt}--version${reset}${syn}]${reset}
+
+EOF
+   printf >&2 "For further information, see the man page for %s, read the documentation at %s, examine the source code at %s, or consult your favourite LLM.\n" \
+      "${manpage}" "${homepage}" "${repository}"
+   exit "${exitCode}"
+}
+# ------ END-OF-USAGE-BLOCK ------
+
+
+# ###### Update .Dd date in a single manpage ################################
+processManpage()
+{
+   local manpage="$1"
+   local safePath="${manpage}"
+   if [[ "${safePath}" != */* ]] ; then
+      safePath="./${safePath}"
+   fi
+
+   if [ ! -e "${safePath}" ] && [ ! -L "${safePath}" ] ; then
+      echo >&2 "ERROR: Manpage not found: ${manpage}!"
+      return 1
+   fi
+   if [ -L "${safePath}" ] ; then
+      return 0
+   fi
+   if [ ! -f "${safePath}" ] || [ ! -r "${safePath}" ] ; then
+      echo >&2 "ERROR: Manpage is not a readable regular file: ${manpage}!"
+      return 1
+   fi
+
+   local foundDd=0
+   local oldLine=""
+   local newLine=".Dd ${targetDate}"
+   local line=""
+   while IFS= read -r line || [ -n "${line}" ] ; do
+      if [[ "${line}" =~ ^\.Sh([[:space:]]|$) ]] ; then
+         break
+      fi
+      if [[ "${line}" =~ ^\.Dd([[:space:]].*)?$ ]] ; then
+         foundDd=1
+         oldLine="${line}"
+         break
+      fi
+   done < "${safePath}"
+
+   if [ "${foundDd}" -eq 0 ] ; then
+      echo >&2 "WARNING: No .Dd date macro found in ${manpage}!"
+      return 0
+   fi
+
+   if [ "${oldLine}" == "${newLine}" ] ; then
+      if [ "${QUIET}" -eq 0 ] ; then
+         echo >&2 "${manpage} is already up to date (${newLine})."
+      fi
+      return 0
+   fi
+
+   if [ "${DRY_RUN}" -eq 1 ] ; then
+      if [ "${QUIET}" -eq 0 ] ; then
+         echo >&2 "Would update ${manpage}: '${oldLine}' -> '${newLine}'"
+      fi
+      return 0
+   fi
+
+   if [ ! -w "${safePath}" ] ; then
+      echo >&2 "ERROR: Manpage is not writable: ${manpage}!"
+      return 1
+   fi
+
+   if [ "${QUIET}" -eq 0 ] ; then
+      echo >&2 "Updating ${manpage}: '${oldLine}' -> '${newLine}' ..."
+   fi
+
+   currentTmpDir="$(mktemp -d "${safePath}.manpagedate.XXXXXX")"
+   local tmpFile="${currentTmpDir}/content"
+   cp -p "${safePath}" "${tmpFile}"
+   chmod u+w "${tmpFile}"
+
+   awk -v new_line="${newLine}" '
+      BEGIN {
+         in_preamble = 1
+         updated     = 0
+      }
+      /^\.Sh([ \t]|$)/ {
+         in_preamble = 0
+      }
+      in_preamble == 1 && updated == 0 && /^\.Dd([ \t].*)?$/ {
+         print new_line
+         updated = 1
+         next
+      }
+      {
+         print $0
+      }
+   ' "${safePath}" > "${tmpFile}"
+
+   mv -f "${tmpFile}" "${safePath}"
+   rm -rf "${currentTmpDir}"
+   currentTmpDir=""
+   return 0
+}
+
+
+
+# ###### Main program #######################################################
+trap cleanup EXIT
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 143' TERM
+
+# ====== Handle arguments ===================================================
+UNAME="$(uname)"
+case "${UNAME}" in
+   FreeBSD)
+      GETOPT="$(PATH="/usr/local/bin:${PATH}" command -v getopt || true)"
+      ;;
+   NetBSD)
+      GETOPT="$(PATH="/usr/pkg/bin:${PATH}" command -v getopt || true)"
+      ;;
+   OpenBSD)
+      GETOPT="$(command -v gnugetopt || true)"
+      ;;
+   SunOS)
+      GETOPT="$(PATH="/usr/gnu/bin:${PATH}" command -v getopt || true)"
+      ;;
+   Darwin)
+      GETOPT="$(env PATH="/opt/homebrew/opt/gnu-getopt/bin:/usr/local/opt/gnu-getopt/bin:/opt/local/bin:${PATH}" command -v getopt || true)"
+      ;;
+   *)
+      GETOPT="$(command -v getopt || true)"
+      ;;
+esac
+getoptStatus=0
+if [ -n "${GETOPT}" ] ; then
+   "${GETOPT}" -T >/dev/null 2>&1 || getoptStatus=$?
+fi
+if [ -z "${GETOPT}" ] || [ "${getoptStatus}" -ne 4 ] ; then
+   echo >&2 "ERROR: Enhanced/GNU getopt is required!"
+   exit 1
+fi
+
+if ! options="$("${GETOPT}" -o hvnqd: --long help,version,dry-run,quiet,date: -a -- "$@")" ; then
+   usage "$0" 1
+fi
+
+DATE_OPT=""
+DRY_RUN=0
+QUIET=0
+
+eval set -- "${options}"
 while [ $# -gt 0 ] ; do
-   echo >&2 "Updating $1 ..."
-   sed -e "s/^\.Dd [A-Z].*$/.Dd ${today}/" -i "$1"
+   case "$1" in
+      -h | --help)
+         usage "$0" 0
+         ;;
+      -v | --version)
+         version
+         ;;
+      -d | --date)
+         if [ -z "$2" ] ; then
+            echo >&2 "ERROR: --date requires a non-empty date argument!"
+            usage "$0" 1
+         fi
+         DATE_OPT="$2"
+         shift
+         ;;
+      -n | --dry-run)
+         DRY_RUN=1
+         ;;
+      -q | --quiet)
+         QUIET=1
+         ;;
+      --)
+         shift
+         break
+         ;;
+   esac
    shift
 done
+
+if [ $# -lt 1 ] ; then
+   usage "$0" 1
+fi
+
+
+# ====== Resolve target date ================================================
+MONTHS=(
+   ""
+   "January" "February" "March" "April" "May" "June"
+   "July" "August" "September" "October" "November" "December"
+)
+reIsoDate='^([0-9]{4})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'
+reMdocDate='^(January|February|March|April|May|June|July|August|September|October|November|December) ([1-9]|[12][0-9]|3[01]), [0-9]{4}$'
+
+if [ -n "${DATE_OPT}" ] ; then
+   if [[ "${DATE_OPT}" =~ ${reIsoDate} ]] ; then
+      targetDate="${MONTHS[$((10#${BASH_REMATCH[2]}))]} $((10#${BASH_REMATCH[3]})), ${BASH_REMATCH[1]}"
+   elif [[ "${DATE_OPT}" =~ ${reMdocDate} ]] ; then
+      targetDate="${DATE_OPT}"
+   else
+      echo >&2 "ERROR: Invalid date '${DATE_OPT}' (expected YYYY-MM-DD or 'Month D, YYYY')!"
+      exit 1
+   fi
+else
+   targetDate="$(LC_ALL=C date +"%B %e, %Y")"
+   targetDate="${targetDate/  / }"
+fi
+
+
+# ====== Update manpages ====================================================
+exitStatus=0
+while [ $# -gt 0 ] ; do
+   processManpage "$1" || exitStatus=1
+   shift
+done
+
+exit "${exitStatus}"
