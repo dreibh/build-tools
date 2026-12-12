@@ -253,15 +253,6 @@ while [ $# -gt 0 ] ; do
          fi
          options+=( "-F" "usage-perl" )
          type="perl"
-      elif [ -f "${directory}/${program}.R" ] || [ -f "${directory}/${program}.r" ] || [[ "${firstLine}" =~ ^#!.*(Rscript|R([[:space:]]|$)) ]] ; then
-         source="${program}"
-         if [ -f "${directory}/${program}.R" ] ; then
-            source="${program}.R"
-         elif [ -f "${directory}/${program}.r" ] ; then
-            source="${program}.r"
-         fi
-         options+=( "-F" "usage-r" )
-         type="r"
       elif [ -f "${directory}/${program}.sh" ] || [ -f "${directory}/${program}.bash" ] || [[ "${firstLine}" =~ ^#![[:space:]]*(/[^[:space:]]*/env[[:space:]]+([^[:space:]]+[[:space:]]+)*)?(/[^[:space:]]*/)?(bash|sh|dash|ksh|zsh|ash)([[:space:]]|$) ]] ; then
          source="${program}"
          if [ -f "${directory}/${program}.sh" ] ; then
@@ -271,6 +262,15 @@ while [ $# -gt 0 ] ; do
          fi
          options+=( "-F" "usage-shell" )
          type="shell"
+      elif [ -f "${directory}/${program}.R" ] || [ -f "${directory}/${program}.r" ] || [[ "${firstLine}" =~ ^#!.*(Rscript|R([[:space:]]|$)) ]] ; then
+         source="${program}"
+         if [ -f "${directory}/${program}.R" ] ; then
+            source="${program}.R"
+         elif [ -f "${directory}/${program}.r" ] ; then
+            source="${program}.r"
+         fi
+         options+=( "-F" "usage-r" )
+         type="r"
       else
          echo >&2 "ERROR: Cannot find source for manpage ${manpage}!"
          exit 1
