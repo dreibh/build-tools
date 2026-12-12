@@ -37,7 +37,7 @@ targetDate=""
 
 
 # ###### Clean up temporary directory #######################################
-# shellcheck disable=SC2317
+# shellcheck disable=SC2317,SC2329
 cleanup()
 {
    if [ -n "${currentTmpDir}" ] && [ -d "${currentTmpDir}" ] ; then
