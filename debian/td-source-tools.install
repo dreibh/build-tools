@@ -1,6 +1,8 @@
-usr/bin/shebangfix
-usr/share/bash-completion/completions/shebangfix
+usr/bin/run-cmake-lint
 usr/bin/run-mypy
-usr/share/bash-completion/completions/run-mypy
 usr/bin/run-shellcheck
+usr/bin/shebangfix
+usr/share/bash-completion/completions/run-cmake-lint
+usr/share/bash-completion/completions/run-mypy
 usr/share/bash-completion/completions/run-shellcheck
+usr/share/bash-completion/completions/shebangfix

@@ -63,13 +63,15 @@ Recommends: make,
             td-build-tool
 Description: Tools for manpage file processing
  This package contains tools for the processing of manpage files:
+  * Check-Manpage checks a manpage for valid syntax and correct
+    rendering.
   * Options-from-Manpage extracts program options from a manpage.
     It can then generate a usage() function for several programming
     languages.
+  * Update-Manpage-Date updates the .Dd document date macro in
+    mdoc manpage files.
   * Update-Usage-from-Manpage uses Options-from-Manpage to generate
     and insert a usage() function into the corresponding source file.
-  * Check-Manpage checks a manpage for valid syntax and correct
-    rendering.
 
 Package: td-source-tools
 Architecture: all
@@ -77,12 +79,15 @@ Multi-Arch: foreign
 Depends: figlet,
          td-print-utf8,
          ${misc:Depends}
-Recommends: mypy,
+Recommends: cmake-format,
+            mypy,
             python3,
             shellcheck,
             td-build-tool
 Description: Tools for source file processing
  This package contains tools for the processing and checking of source files:
+  * Run-CMake-Lint discovers and validates CMakeLists.txt files with
+    CMake-Lint.
   * Run-MyPy discovers and type-checks Python scripts in strict MyPy mode.
   * Run-ShellCheck discovers and validates shell scripts with ShellCheck.
   * ShebangFix adjusts the shebang line of scripts for

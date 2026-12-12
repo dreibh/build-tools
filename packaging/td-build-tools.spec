@@ -112,7 +112,9 @@ Summary: Tools for manpage file processing
 BuildArch: noarch
 Requires: (man-db or man or groff-base or groff or mandoc)
 Requires: bash
+Requires: coreutils
 Requires: diffutils
+Requires: gawk
 Requires: python3 >= 3.12
 Requires: td-print-utf8
 Requires: td-text-block
@@ -123,37 +125,43 @@ Provides: %{name}-manpage-tools = %{version}-%{release}
 
 %description -n td-manpage-tools
 This package contains tools for the processing of manpage files:
+ * Check-Manpage checks a manpage for valid syntax and correct
+   rendering.
  * Options-from-Manpage extracts program options from a manpage.
    It can then generate a usage() function for several programming
    languages.
+ * Update-Manpage-Date updates the .Dd document date macro in
+   mdoc manpage files.
  * Update-Usage-from-Manpage uses Options-from-Manpage to generate
    and insert a usage() function into the corresponding source file.
- * Check-Manpage checks a manpage for valid syntax and correct
-   rendering.
 
 %files -n td-manpage-tools
 %{_bindir}/check-manpage
 %{_bindir}/options-from-manpage
+%{_bindir}/update-manpage-date
 %{_bindir}/update-usage-from-manpage
 %{_datadir}/bash-completion/completions/check-manpage
 %{_datadir}/bash-completion/completions/options-from-manpage
+%{_datadir}/bash-completion/completions/update-manpage-date
 %{_datadir}/bash-completion/completions/update-usage-from-manpage
 %{_mandir}/man1/check-manpage.1*
 %{_mandir}/man1/options-from-manpage.1*
+%{_mandir}/man1/update-manpage-date.1*
 %{_mandir}/man1/update-usage-from-manpage.1*
 
 
 %package -n td-source-tools
 Summary: Tools for source file processing
 BuildArch: noarch
-Requires: /usr/bin/awk
 Requires: bash
 Requires: coreutils
 Requires: figlet
 Requires: findutils
+Requires: gawk
 Requires: td-print-utf8
 Requires: util-linux
 Recommends: ShellCheck
+Recommends: cmakelang
 Recommends: python3
 Recommends: python3-mypy
 Recommends: td-build-tool = %{version}-%{release}
@@ -161,18 +169,23 @@ Provides: %{name}-source-tools = %{version}-%{release}
 
 %description -n td-source-tools
 This package contains tools for the processing and checking of source files:
+ * Run-CMake-Lint discovers and validates CMakeLists.txt files with
+   CMake-Lint.
  * Run-MyPy discovers and type-checks Python scripts in strict MyPy mode.
  * Run-ShellCheck discovers and validates shell scripts with ShellCheck.
  * ShebangFix adjusts the shebang line of scripts for
    compatibility with different operating systems.
 
 %files -n td-source-tools
+%{_bindir}/run-cmake-lint
 %{_bindir}/run-mypy
 %{_bindir}/run-shellcheck
 %{_bindir}/shebangfix
+%{_datadir}/bash-completion/completions/run-cmake-lint
 %{_datadir}/bash-completion/completions/run-mypy
 %{_datadir}/bash-completion/completions/run-shellcheck
 %{_datadir}/bash-completion/completions/shebangfix
+%{_mandir}/man1/run-cmake-lint.1*
 %{_mandir}/man1/run-mypy.1*
 %{_mandir}/man1/run-shellcheck.1*
 %{_mandir}/man1/shebangfix.1*
