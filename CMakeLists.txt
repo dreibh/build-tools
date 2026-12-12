@@ -27,7 +27,7 @@
 #
 # Contact: thomas.dreibholz@gmail.com
 
-CMAKE_MINIMUM_REQUIRED(VERSION 3.10)
+CMAKE_MINIMUM_REQUIRED(VERSION 3.12)
 SET(BUILD_MAJOR "0")
 SET(BUILD_MINOR "4")
 SET(BUILD_PATCH "5")
@@ -40,8 +40,6 @@ PROJECT(td-build-tools
 SET(PROJECT_SOURCE_URL     "https://github.com/dreibh/build-tools")
 SET(PROJECT_BUGTRACKER_URL "https://github.com/dreibh/build-tools/issues")
 SET(PROJECT_COPYRIGHT      "Copyright (C) 2017-2027 by Thomas Dreibholz")
-
-SET(BUILD_VERSION ${BUILD_MAJOR}.${BUILD_MINOR}.${BUILD_PATCH})
 
 
 #############################################################################
@@ -67,7 +65,7 @@ SET(CPACK_SOURCE_PACKAGE_FILE_NAME
     "${CMAKE_PROJECT_NAME}-${BUILD_MAJOR}.${BUILD_MINOR}.${BUILD_PATCH}")
 SET(CPACK_SOURCE_IGNORE_FILES "\\\\.git;\\\\.swp$;~$;\\\\.\\\\#;/\\\\#")
 LIST(APPEND CPACK_SOURCE_IGNORE_FILES "^${PROJECT_SOURCE_DIR}/${CMAKE_PROJECT_NAME}[_-]")
-LIST(APPEND CPACK_SOURCE_IGNORE_FILES "\\\\.make$|\\\\.log$|\\\\.pc$")
+LIST(APPEND CPACK_SOURCE_IGNORE_FILES "\\\\.make$|\\\\.log$|\\\\.pc$|\\\\.versioned$")
 LIST(APPEND CPACK_SOURCE_IGNORE_FILES "/CMakeCache\\\\.txt$")
 LIST(APPEND CPACK_SOURCE_IGNORE_FILES "/(CMakeFiles|CMakeScripts|_CPack_Packages)/")
 LIST(APPEND CPACK_SOURCE_IGNORE_FILES "/LC_MESSAGES/|\\\\.pot$|\\\\.merged\\\\.po$|\\\\.g?mo$")
@@ -117,10 +115,29 @@ ELSEIF (CMAKE_SYSTEM_NAME MATCHES "OpenBSD")
    MESSAGE(STATUS "${CMAKE_SYSTEM_NAME} supported")
 ELSEIF (CMAKE_SYSTEM_NAME MATCHES "SunOS")
    MESSAGE(STATUS "${CMAKE_SYSTEM_NAME} supported")
+ELSEIF (CMAKE_SYSTEM_NAME MATCHES "GNU")
+   MESSAGE(STATUS "${CMAKE_SYSTEM_NAME} supported")
 ELSEIF (CMAKE_SYSTEM_NAME MATCHES "Darwin")
    MESSAGE(STATUS "${CMAKE_SYSTEM_NAME} supported")
 ELSE()
    MESSAGE(FATAL_ERROR "${CMAKE_SYSTEM_NAME} not supported (yet?)")
+ENDIF()
+
+
+#############################################################################
+#### OPTIONS                                                             ####
+#############################################################################
+
+OPTION(WITH_BUILD_TOOL    "Include Build-Tool"    ON)
+OPTION(WITH_VERSION_BUMP  "Include Version-Bump"  ON)
+OPTION(WITH_MANPAGE_TOOLS "Include Manpage-Tools" ON)
+OPTION(WITH_SOURCE_TOOLS  "Include Source-Tools"  ON)
+
+IF ((NOT WITH_BUILD_TOOL)    AND
+    (NOT WITH_VERSION_BUMP)  AND
+    (NOT WITH_MANPAGE_TOOLS) AND
+    (NOT WITH_SOURCE_TOOLS))
+   MESSAGE(FATAL_ERROR "At least one component (WITH_BUILD_TOOL, WITH_VERSION_BUMP, WITH_MANPAGE_TOOLS, WITH_SOURCE_TOOLS) must be enabled!")
 ENDIF()
 
 
