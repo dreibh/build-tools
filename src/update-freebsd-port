@@ -97,5 +97,8 @@ echo ""
 print-utf8 -s "\e[34m====== portclippy " "=" "=\e[0m"
 portclippy --strict Makefile
 
+print-utf8 -s "\e[34m====== portfmt " "=" "=\e[0m"
+portfmt -D Makefile
+
 print-utf8 -s "\e[34m====== portlint " "=" "=\e[0m"
-portlint
+portlint -AC
