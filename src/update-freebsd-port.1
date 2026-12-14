@@ -1,0 +1,194 @@
+.\" ===========================================================================
+.\"                ____        _ _     _     _____           _
+.\"               | __ ) _   _(_) | __| |   |_   _|__   ___ | |___
+.\"               |  _ \| | | | | |/ _` |_____| |/ _ \ / _ \| / __|
+.\"               | |_) | |_| | | | (_| |_____| | (_) | (_) | \__ \
+.\"               |____/ \__,_|_|_|\__,_|     |_|\___/ \___/|_|___/
+.\"
+.\"                              --- Build-Tools ---
+.\"                    https://www.nntb.no/~dreibh/build-tools/
+.\" ===========================================================================
+.\"
+.\" Packaging Scripts
+.\" Copyright (C) 2025-2027 by Thomas Dreibholz
+.\"
+.\" This program is free software: you can redistribute it and/or modify
+.\" it under the terms of the GNU General Public License as published by
+.\" the Free Software Foundation, either version 3 of the License, or
+.\" (at your option) any later version.
+.\"
+.\" This program is distributed in the hope that it will be useful,
+.\" but WITHOUT ANY WARRANTY; without even the implied warranty of
+.\" MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+.\" GNU General Public License for more details.
+.\"
+.\" You should have received a copy of the GNU General Public License
+.\" along with this program.  If not, see <http://www.gnu.org/licenses/>.
+.\"
+.\" Contact: thomas.dreibholz@gmail.com
+.\"
+.\" ###### Setup ############################################################
+.Dd December 14, 2026
+.Dt UPDATE-FREEBSD-PORT 1
+.Os
+.\" ###### Name #############################################################
+.Sh NAME
+.Nm update-freebsd-port
+.Nd update, test, prepare a Bugzilla diff, and lint a FreeBSD port
+.\" ###### Synopsis #########################################################
+.Sh SYNOPSIS
+.Nm update-freebsd-port
+.Op Fl j Ar jail | Fl -jail Ar jail
+.br
+.Op Fl p Ar name | Fl -ports-tree Ar name
+.br
+.Op Fl P Ar directory | Fl -ports-dir Ar directory
+.br
+.Op Fl s Ar directory | Fl -source-dir Ar directory
+.br
+.Op Fl d Ar directory | Fl -diff-dir Ar directory
+.br
+.Op Fl u | Fl -update-ports
+.br
+.Op Fl S | Fl -skip-testport
+.br
+.Op Fl L | Fl -skip-lint
+.br
+.Op Fl G | Fl -no-git-pull
+.Nm update-freebsd-port
+.Op Fl h | Fl -help
+.Nm update-freebsd-port
+.Op Fl v | Fl -version
+.\" ###### Description ######################################################
+.Sh DESCRIPTION
+.Nm
+automates updating or adding a FreeBSD port from an upstream repository
+checkout, testing it with
+.Xr poudriere 8 ,
+preparing a unified diff and pre-filled FreeBSD Bugzilla report, and running
+static port linters afterwards so any findings are visible right before
+submitting the bug report.
+.Pp
+Specifically,
+.Nm
+performs the following steps:
+.Bl -enum
+.It
+Optionally updates the target Poudriere ports tree via
+.Ql poudriere ports -u
+and pulls the latest changes in the port source directory via
+.Ql git pull .
+.It
+Queries port metadata
+.Po
+.Va PORTNAME , CATEGORIES , DISTVERSION , PORTREVISION , WWW ,
+and
+.Va MASTER_SITES
+.Pc
+using FreeBSD
+.Xr make 1
+and regenerates
+.Pa distinfo
+via
+.Ql make makesum
+using a temporary unprivileged
+.Va DISTDIR .
+.It
+Resets any previous working changes for the target port inside the Poudriere
+ports tree and synchronizes the updated port skeleton via
+.Xr rsync 1 .
+.It
+Generates a unified Git diff against
+.Ql HEAD
+.Pq including newly added files via Ql git add -N
+and writes it to
+.Pa ${DIFF_DIR}/${PORTNAME}-${DISTVERSION}[-${PORTREVISION}].diff .
+.It
+Builds and tests the port inside a clean Poudriere jail via
+.Ql poudriere testport .
+.It
+Prints a FreeBSD Bugzilla submission summary and a percent-encoded
+.Pa enter_bug.cgi
+URL for attaching the generated diff.
+.It
+Runs static quality checks using
+.Xr portclippy 1 ,
+.Xr portfmt 1 ,
+and
+.Xr portlint 1
+at the end of the run and exits with a non-zero status if any check reports
+issues.
+.El
+.\" ###### Options ##########################################################
+.Sh OPTIONS
+The following options are supported:
+.Bl -tag -width 4n
+.It Fl j Ar jail , Fl -jail Ar jail
+Use the specified Poudriere jail name for
+.Ql poudriere testport
+.Pq default: Ql 152amd64-release , or Ev POUDRIERE_JAIL .
+.It Fl p Ar name , Fl -ports-tree Ar name
+Use the specified Poudriere ports tree name
+.Pq default: Ql default , or Ev POUDRIERE_PORTS_NAME .
+.It Fl P Ar directory , Fl -ports-dir Ar directory
+Use the specified filesystem path to the Poudriere ports tree
+.Po
+default:
+.Pa /usr/local/poudriere/ports/ Ns Ar name ,
+or
+.Ev POUDRIERE_PORTS
+.Pc .
+.It Fl s Ar directory , Fl -source-dir Ar directory
+Read the FreeBSD port skeleton from
+.Ar directory
+.Po
+default:
+.Pa packaging/freebsd ,
+or
+.Pa \&.
+if the current directory contains a FreeBSD port
+.Pa Makefile
+.Pc .
+.It Fl d Ar directory , Fl -diff-dir Ar directory
+Write the generated
+.Pa .diff
+file into
+.Ar directory
+.Pq default: Pa \(ti/diff , or Ev DIFF_DIR .
+.It Fl u , Fl -update-ports
+Update the Poudriere ports tree via
+.Ql sudo poudriere ports -u -p Ao Ar name Ac
+before synchronizing the port.
+.It Fl S , Fl -skip-testport
+Skip running
+.Ql poudriere testport
+.Pq useful for quick diff generation and linting .
+.It Fl L , Fl -skip-lint
+Skip running
+.Xr portclippy 1 ,
+.Xr portfmt 1 ,
+and
+.Xr portlint 1 .
+.It Fl G , Fl -no-git-pull
+Do not run
+.Ql git pull
+in the port source directory before running
+.Ql make makesum .
+.It Fl h , Fl -help
+Print command-line usage information and exit.
+.It Fl v , Fl -version
+Print the program version and exit.
+.El
+.\" ###### Environment ######################################################
+.Sh ENVIRONMENT
+Command-line options take precedence over the following environment variables:
+.Bl -tag -width 4n
+.It Ev POUDRIERE_JAIL
+Default Poudriere jail name if
+.Fl j
+is not specified.
+.It Ev POUDRIERE_PORTS_NAME
+Default Poudriere ports tree name if
+.Fl p
+is not specified.
+.It Ev POUD

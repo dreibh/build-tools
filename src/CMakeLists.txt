@@ -165,4 +165,16 @@ IF (WITH_SOURCE_TOOLS)
    INSTALL(FILES       shebangfix.bash-completion
            DESTINATION ${CMAKE_INSTALL_DATADIR}/bash-completion/completions
            RENAME      shebangfix)
+
+   IF (CMAKE_SYSTEM_NAME MATCHES "FreeBSD")
+      CONFIGURE_FILE(update-freebsd-port update-freebsd-port.versioned @ONLY)
+      SET_PROPERTY(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES update-freebsd-port.versioned)
+      INSTALL(PROGRAMS    ${CMAKE_CURRENT_BINARY_DIR}/update-freebsd-port.versioned
+              DESTINATION ${CMAKE_INSTALL_BINDIR}
+              RENAME      update-freebsd-port)
+      INSTALL(FILES       update-freebsd-port.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
+      INSTALL(FILES       update-freebsd-port.bash-completion
+              DESTINATION ${CMAKE_INSTALL_DATADIR}/bash-completion/completions
+              RENAME      update-freebsd-port)
+   ENDIF()
 ENDIF()

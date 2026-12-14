@@ -32,73 +32,371 @@
 set -euo pipefail
 
 
-POUDRIERE_JAIL="152amd64-release"
-POUDRIERE_PORTS="/usr/local/poudriere/ports/default/"
+currentTmpDir=""
 
-# ====== Get port default ===================================================
-PORTNAME=$(grep "^PORTNAME=" packaging/freebsd/Makefile | awk '{ print $2 }')
-CATEGORY=$(grep "^CATEGORIES=" packaging/freebsd/Makefile | awk '{ print $2 }')
-echo "Processing ${CATEGORY}/${PORTNAME} ..."
 
-# ====== Update =============================================================
-cd packaging/freebsd
-git pull
-sudo make makesum
+# ###### Clean up temporary directory #######################################
+# shellcheck disable=SC2317,SC2329
+cleanup()
+{
+   if [ -n "${currentTmpDir}" ] && [ -d "${currentTmpDir}" ] ; then
+      rm -rf "${currentTmpDir}"
+   fi
+}
 
-# ====== Update Poudriere ports =============================================
-DISTVERSION=$(grep "^DISTVERSION=" Makefile | awk '{ print $2 }')
-PORTREVISION=$(grep "^PORTREVISION=" Makefile | awk '{ print "-" $2 }' || echo "")
-MASTER_SITES=$(grep "^MASTER_SITES=" Makefile | sed -e "s/MASTER_SITES=//g" | tr -d "\t")
 
-sudo git clean -dfx
-sudo rsync -a --info=progress2 --delete ./ "/usr/local/poudriere/ports/default/${CATEGORY}/${PORTNAME}/"
-cd "${POUDRIERE_PORTS}/${CATEGORY}/${PORTNAME}/"
+# ###### Version ############################################################
+version () {
+   echo "update-freebsd-port @PROJECT_VERSION_MAJOR@.@PROJECT_VERSION_MINOR@.@PROJECT_VERSION_PATCH@"
+   exit 0
+}
 
+
+# ------ BEGIN-OF-USAGE-BLOCK ------
+# ###### Usage ##############################################################
+usage () {
+   local program="$1"
+   local exitCode="$2"
+   local header=$'\x1b[4m'
+   local cmd=$'\x1b[1m'
+   local opt=$'\x1b[1m'
+   local arg=$'\x1b[4m'
+   local syn=$'\x1b[1m'
+   local reset=$'\x1b[0m'
+   local progname="${program##*/}"
+   local manpage="${cmd}${progname%.*}${reset}"
+   local homepage=$'[\x1b[1m\x1b]8;;@PROJECT_HOMEPAGE_URL@\a@PROJECT_HOMEPAGE_URL@\a\x1b]8;;\a\x1b[0m]'
+   local repository=$'[\x1b[1m\x1b]8;;@PROJECT_SOURCE_URL@\a@PROJECT_SOURCE_URL@\a\x1b]8;;\a\x1b[0m]'
+   cat >&2 <<EOF
+${header}Usage:${reset}
+${cmd}${program}${reset}
+	${syn}[${reset}${opt}-j${reset} ${arg}jail${reset} ${syn}|${reset} ${opt}--jail${reset} ${arg}jail${reset}${syn}]${reset}
+	${syn}[${reset}${opt}-p${reset} ${arg}name${reset} ${syn}|${reset} ${opt}--ports-tree${reset} ${arg}name${reset}${syn}]${reset}
+	${syn}[${reset}${opt}-P${reset} ${arg}directory${reset} ${syn}|${reset} ${opt}--ports-dir${reset} ${arg}directory${reset}${syn}]${reset}
+	${syn}[${reset}${opt}-s${reset} ${arg}directory${reset} ${syn}|${reset} ${opt}--source-dir${reset} ${arg}directory${reset}${syn}]${reset}
+	${syn}[${reset}${opt}-d${reset} ${arg}directory${reset} ${syn}|${reset} ${opt}--diff-dir${reset} ${arg}directory${reset}${syn}]${reset}
+	${syn}[${reset}${opt}-u${reset} ${syn}|${reset} ${opt}--update-ports${reset}${syn}]${reset}
+	${syn}[${reset}${opt}-S${reset} ${syn}|${reset} ${opt}--skip-testport${reset}${syn}]${reset}
+	${syn}[${reset}${opt}-L${reset} ${syn}|${reset} ${opt}--skip-lint${reset}${syn}]${reset}
+	${syn}[${reset}${opt}-G${reset} ${syn}|${reset} ${opt}--no-git-pull${reset}${syn}]${reset}
+${cmd}${program}${reset}
+	${syn}[${reset}${opt}-h${reset} ${syn}|${reset} ${opt}--help${reset}${syn}]${reset}
+${cmd}${program}${reset}
+	${syn}[${reset}${opt}-v${reset} ${syn}|${reset} ${opt}--version${reset}${syn}]${reset}
+
+EOF
+   printf >&2 "For further information, see the man page for %s, read the documentation at %s, examine the source code at %s, or consult your favourite LLM.\n" \
+      "${manpage}" "${homepage}" "${repository}"
+   exit "${exitCode}"
+}
+# ------ END-OF-USAGE-BLOCK ------
+
+
+# ###### Percent-encode string for URL query parameters #####################
+urlencode()
+{
+   local LC_ALL=C
+   local string="$1"
+   local length=${#string}
+   local i char
+   for (( i = 0; i < length; i++ )) ; do
+      char="${string:i:1}"
+      case "${char}" in
+         [a-zA-Z0-9.~_-])
+            printf '%s' "${char}"
+            ;;
+         *)
+            printf '%%%02X' "'${char}"
+            ;;
+      esac
+   done
+}
+
+
+# ###### Print section banner (fallback if print-utf8 is absent) ############
+banner()
+{
+   if command -v print-utf8 >/dev/null 2>&1 ; then
+      print-utf8 -s "$1" "$2" "$3"
+   else
+      printf '%b======================================================================%b\n' "$1" "$3"
+   fi
+}
+
+
+
+# ###### Main program #######################################################
+trap cleanup EXIT INT TERM
+
+# ====== Handle arguments ===================================================
+UNAME="$(uname)"
+case "${UNAME}" in
+   FreeBSD)
+      GETOPT="$(PATH="/usr/local/bin:${PATH}" command -v getopt || true)"
+      ;;
+   NetBSD)
+      GETOPT="$(PATH="/usr/pkg/bin:${PATH}" command -v getopt || true)"
+      ;;
+   OpenBSD)
+      GETOPT="$(command -v gnugetopt || true)"
+      ;;
+   SunOS)
+      GETOPT="$(PATH="/usr/gnu/bin:${PATH}" command -v getopt || true)"
+      ;;
+   Darwin)
+      GETOPT="$(env PATH="/opt/homebrew/opt/gnu-getopt/bin:/usr/local/opt/gnu-getopt/bin:/opt/local/bin:${PATH}" command -v getopt || true)"
+      ;;
+   *)
+      GETOPT="$(command -v getopt || true)"
+      ;;
+esac
+getoptStatus=0
+if [ -n "${GETOPT}" ] ; then
+   "${GETOPT}" -T >/dev/null 2>&1 || getoptStatus=$?
+fi
+if [ -z "${GETOPT}" ] || [ "${getoptStatus}" -ne 4 ] ; then
+   echo >&2 "ERROR: Enhanced/GNU getopt is required!"
+   exit 1
+fi
+
+if ! options="$("${GETOPT}" -o hvj:p:P:s:d:uSLG --long help,version,jail:,ports-tree:,ports-dir:,source-dir:,diff-dir:,update-ports,skip-testport,skip-lint,no-git-pull -a -- "$@")" ; then
+   usage "$0" 1
+fi
+
+USER_HOME="${HOME:-~}"
+POUDRIERE_JAIL="${POUDRIERE_JAIL:-152amd64-release}"
+POUDRIERE_PORTS_NAME="${POUDRIERE_PORTS_NAME:-default}"
+POUDRIERE_PORTS="${POUDRIERE_PORTS:-}"
+PORT_SOURCE_DIR="${PORT_SOURCE_DIR:-}"
+DIFF_DIR="${DIFF_DIR:-${USER_HOME}/diff}"
+UPDATE_PORTS=0
+SKIP_TESTPORT=0
+SKIP_LINT=0
+GIT_PULL=1
+
+eval set -- "${options}"
+while [ $# -gt 0 ] ; do
+   case "$1" in
+      -h | --help)
+         usage "$0" 0
+         ;;
+      -v | --version)
+         version
+         ;;
+      -j | --jail)
+         POUDRIERE_JAIL="$2"
+         shift
+         ;;
+      -p | --ports-tree)
+         POUDRIERE_PORTS_NAME="$2"
+         shift
+         ;;
+      -P | --ports-dir)
+         POUDRIERE_PORTS="$2"
+         shift
+         ;;
+      -s | --source-dir)
+         PORT_SOURCE_DIR="$2"
+         shift
+         ;;
+      -d | --diff-dir)
+         DIFF_DIR="$2"
+         shift
+         ;;
+      -u | --update-ports)
+         UPDATE_PORTS=1
+         ;;
+      -S | --skip-testport)
+         SKIP_TESTPORT=1
+         ;;
+      -L | --skip-lint)
+         SKIP_LINT=1
+         ;;
+      -G | --no-git-pull)
+         GIT_PULL=0
+         ;;
+      --)
+         shift
+         break
+         ;;
+   esac
+   shift
+done
+
+if [ $# -gt 0 ] ; then
+   echo >&2 "ERROR: Unexpected argument: $1!"
+   usage "$0" 1
+fi
+
+if [ -z "${POUDRIERE_PORTS}" ] ; then
+   POUDRIERE_PORTS="/usr/local/poudriere/ports/${POUDRIERE_PORTS_NAME}"
+fi
+POUDRIERE_PORTS="${POUDRIERE_PORTS%/}"
+export PORTSDIR="${POUDRIERE_PORTS}"
+
+# ====== Locate and update port source directory ============================
+if [ -z "${PORT_SOURCE_DIR}" ] ; then
+   if [ -f "packaging/freebsd/Makefile" ] ; then
+      PORT_SOURCE_DIR="packaging/freebsd"
+   elif [ -f "Makefile" ] && grep -q "bsd\.port\.mk" Makefile ; then
+      PORT_SOURCE_DIR="."
+   else
+      echo >&2 "ERROR: Cannot find FreeBSD port Makefile (expected packaging/freebsd/Makefile)!"
+      exit 1
+   fi
+elif [ ! -f "${PORT_SOURCE_DIR}/Makefile" ] ; then
+   echo >&2 "ERROR: FreeBSD port Makefile not found in ${PORT_SOURCE_DIR}!"
+   exit 1
+fi
+
+if [ "${UPDATE_PORTS}" -eq 1 ] ; then
+   sudo poudriere ports -u -p "${POUDRIERE_PORTS_NAME}"
+fi
+
+if [ ! -d "${POUDRIERE_PORTS}" ] ; then
+   echo >&2 "ERROR: Poudriere ports directory ${POUDRIERE_PORTS} does not exist!"
+   exit 1
+fi
+
+cd "${PORT_SOURCE_DIR}"
+if [ "${GIT_PULL}" -eq 1 ] ; then
+   git pull
+fi
+
+# ====== Query port metadata via FreeBSD make ===============================
+PORTNAME="$(make PORTSDIR="${PORTSDIR}" -V PORTNAME)"
+CATEGORY="$(make PORTSDIR="${PORTSDIR}" -V CATEGORIES | awk '{ print $1 }')"
+DISTVERSION="$(make PORTSDIR="${PORTSDIR}" -V DISTVERSION)"
+if [ -z "${DISTVERSION}" ] ; then
+   DISTVERSION="$(make PORTSDIR="${PORTSDIR}" -V PORTVERSION)"
+fi
+RAW_PORTREVISION="$(make PORTSDIR="${PORTSDIR}" -V PORTREVISION)"
+if [ -n "${RAW_PORTREVISION}" ] && [ "${RAW_PORTREVISION}" != "0" ] ; then
+   PORTREVISION="-${RAW_PORTREVISION}"
+else
+   PORTREVISION=""
+fi
+
+WWW_URL="$(make PORTSDIR="${PORTSDIR}" -V WWW | awk '{ print $1 }')"
+PRIMARY_MASTER_SITE="$(make PORTSDIR="${PORTSDIR}" -V MASTER_SITES | awk '{ print $1 }')"
+if [ -n "${WWW_URL}" ] ; then
+   URL="${WWW_URL}"
+elif [[ "${PRIMARY_MASTER_SITE}" =~ ^(.*/)download/*$ ]] ; then
+   URL="${BASH_REMATCH[1]}"
+else
+   URL="${PRIMARY_MASTER_SITE}"
+fi
+
+echo "Processing ${CATEGORY}/${PORTNAME} (${DISTVERSION}${PORTREVISION}) ..."
+
+# ====== Update distinfo without root-owned files ===========================
+currentTmpDir="$(mktemp -d "${TMPDIR:-/tmp}/${PORTNAME}-distdir.XXXXXX")"
+make PORTSDIR="${PORTSDIR}" DISTDIR="${currentTmpDir}" makesum
+rm -rf "${currentTmpDir}"
+currentTmpDir=""
+rm -rf work
+
+# ====== Sync port into Poudriere ports tree ================================
+TARGET_PORT_DIR="${POUDRIERE_PORTS}/${CATEGORY}/${PORTNAME}"
+if sudo git -C "${POUDRIERE_PORTS}" cat-file -e "HEAD:${CATEGORY}/${PORTNAME}/Makefile" 2>/dev/null ; then
+   IS_EXISTING_PORT=1
+   sudo git -C "${POUDRIERE_PORTS}" reset -q HEAD -- "${CATEGORY}/${PORTNAME}" || true
+   sudo git -C "${POUDRIERE_PORTS}" checkout -q HEAD -- "${CATEGORY}/${PORTNAME}"
+   sudo git -C "${POUDRIERE_PORTS}" clean -fdq -- "${CATEGORY}/${PORTNAME}"
+else
+   IS_EXISTING_PORT=0
+   sudo git -C "${POUDRIERE_PORTS}" rm -rfq --cached --ignore-unmatch -- "${CATEGORY}/${PORTNAME}" || true
+   sudo rm -rf "${TARGET_PORT_DIR}"
+   sudo mkdir -p "${TARGET_PORT_DIR}"
+fi
+
+sudo rsync -a --no-owner --no-group --info=progress2 --delete \
+   --exclude='.git*' \
+   --exclude='work' \
+   ./ "${TARGET_PORT_DIR}/"
+
+cd "${TARGET_PORT_DIR}"
+
+# ====== Generate diff (including newly added files) ========================
+mkdir -p "${DIFF_DIR}"
 DIFF_FILE="${PORTNAME}-${DISTVERSION}${PORTREVISION}.diff"
-(
-   # Using "git diff HEAD" also includes newly added files:
-   git diff HEAD .
-) | tee ~/diff/"${DIFF_FILE}"
+
+# Mark untracked files with intent-to-add so "git diff HEAD" includes them:
+sudo git -C "${POUDRIERE_PORTS}" add -N -- "${CATEGORY}/${PORTNAME}"
+sudo git -C "${POUDRIERE_PORTS}" diff HEAD -- "${CATEGORY}/${PORTNAME}" | tee "${DIFF_DIR}/${DIFF_FILE}"
+
+if [ ! -s "${DIFF_DIR}/${DIFF_FILE}" ] ; then
+   echo >&2 "WARNING: Generated diff ${DIFF_DIR}/${DIFF_FILE} is empty!"
+fi
 
 # ====== Test the port by using Poudriere ===================================
-sudo poudriere testport -j "${POUDRIERE_JAIL}" -p default -b latest "${CATEGORY}/${PORTNAME}"
+if [ "${SKIP_TESTPORT}" -eq 0 ] ; then
+   sudo poudriere testport -j "${POUDRIERE_JAIL}" -p "${POUDRIERE_PORTS_NAME}" -b latest "${CATEGORY}/${PORTNAME}"
+fi
 
 # ====== Show FreeBSD Update Bug template ===================================
-# shellcheck disable=SC2001
-URL=$(echo "${MASTER_SITES}" | sed -e 's#download[/]*$##g')
-SUMMARY="${CATEGORY}/${PORTNAME}: Update to new release ${DISTVERSION}"
-COMMENT="The latest upstream version of ${PORTNAME} is ${DISTVERSION}.\nTherefore, the port ${CATEGORY}/${PORTNAME} needs an update.\n\nFix: The updated diff file ${DIFF_FILE} is attached.\n"
+if [ "${IS_EXISTING_PORT}" -eq 1 ] ; then
+   SUMMARY="${CATEGORY}/${PORTNAME}: Update to new release ${DISTVERSION}"
+   COMMENT=$'The latest upstream version of '"${PORTNAME}"$' is '"${DISTVERSION}"$'.\nTherefore, the port '"${CATEGORY}/${PORTNAME}"$' needs an update.\n\nFix: The updated diff file '"${DIFF_FILE}"$' is attached.\n'
+else
+   SUMMARY="${CATEGORY}/${PORTNAME}: New port for version ${DISTVERSION}"
+   COMMENT=$'Add new port '"${CATEGORY}/${PORTNAME}"$' (version '"${DISTVERSION}"$').\n\nFix: The diff file '"${DIFF_FILE}"$' is attached.\n'
+fi
 
-print-utf8 -s "\e[34m====== FreeBSD Update Bug template " "=" "=\e[0m"
+ENC_SUMMARY="$(urlencode "${SUMMARY}")"
+ENC_COMMENT="$(urlencode "${COMMENT}")"
+ENC_URL="$(urlencode "${URL}")"
+
+banner "\e[34m====== FreeBSD Update Bug template " "=" "=\e[0m"
 echo ""
 echo -e "Summary: \e[34m${SUMMARY}\e[0m"
 echo ""
 echo -e "Product:      \e[33mPorts & Packages\e[0m"
-echo -e "Component:    \e[33mIndividual Ports\e[0m"
+echo -e "Component:    \e[33mIndividual Port(s)\e[0m"
 echo -e "Bug Severity: \e[33mAffects Some People\e[0m"
 echo -e "URL:          \e[34m${URL}\e[0m"
+echo -e "Attachment:   \e[34m${DIFF_DIR}/${DIFF_FILE}\e[0m"
 echo ""
 echo "Description:"
 echo -e "---\e[34m"
-echo "The latest upstream version of ${PORTNAME} is ${DISTVERSION}."
-echo "Therefore, the port ${CATEGORY}/${PORTNAME} needs an update."
-echo ""
-echo "Fix: The updated diff file ${DIFF_FILE} is attached."
+printf '%s' "${COMMENT}"
 echo -e "\e[0m---"
 echo ""
-print-utf8 -s "\e[34m=" "=" "=\e[0m"
+banner "\e[34m=" "=" "=\e[0m"
 echo ""
 echo "Submit here:"
 echo ""
-# shellcheck disable=SC2001
-echo -e "\e[33mhttps://bugs.freebsd.org/bugzilla/enter_bug.cgi?product=Ports%20%26%20Packages&component=Individual%20Port%28s%29&short_desc=$(echo "${SUMMARY}" | sed -e 's/ /%20/g')&comment=$(echo "${COMMENT}" | sed -e 's/\\n/%0A/g' -e 's/ /%20/g')&bug_severity=Affects%20Some%20People&bug_file_loc=${URL}\e[0m"
+echo -e "\e[33mhttps://bugs.freebsd.org/bugzilla/enter_bug.cgi?product=Ports%20%26%20Packages&component=Individual%20Port%28s%29&short_desc=${ENC_SUMMARY}&comment=${ENC_COMMENT}&bug_severity=Affects%20Some%20People&bug_file_loc=${ENC_URL}\e[0m"
 echo ""
 
-print-utf8 -s "\e[34m====== portclippy " "=" "=\e[0m"
-portclippy --strict Makefile
+# ====== Run static port checks =============================================
+if [ "${SKIP_LINT}" -eq 0 ] ; then
+   lintStatus=0
 
-print-utf8 -s "\e[34m====== portfmt " "=" "=\e[0m"
-portfmt -D Makefile
+   banner "\e[34m====== portclippy " "=" "=\e[0m"
+   if command -v portclippy >/dev/null 2>&1 ; then
+      portclippy --strict Makefile || lintStatus=1
+   else
+      echo >&2 "WARNING: portclippy is not installed (ports-mgmt/portfmt)!"
+   fi
 
-print-utf8 -s "\e[34m====== portlint " "=" "=\e[0m"
-portlint -AC
+   banner "\e[34m====== portfmt " "=" "=\e[0m"
+   if command -v portfmt >/dev/null 2>&1 ; then
+      portfmt -D Makefile || lintStatus=1
+   else
+      echo >&2 "WARNING: portfmt is not installed (ports-mgmt/portfmt)!"
+   fi
+
+   banner "\e[34m====== portlint " "=" "=\e[0m"
+   if command -v portlint >/dev/null 2>&1 ; then
+      PORTSDIR="${PORTSDIR}" portlint -AC || lintStatus=1
+   else
+      echo >&2 "WARNING: portlint is not installed (ports-mgmt/portlint)!"
+   fi
+
+   if [ "${lintStatus}" -ne 0 ] ; then
+      echo >&2 ""
+      echo >&2 -e "\e[31mWARNING: Static port checks reported issues! Review the output above before submitting the bug report.\e[0m"
+      exit "${lintStatus}"
+   fi
+fi
