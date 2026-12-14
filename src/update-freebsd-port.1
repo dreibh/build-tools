@@ -102,7 +102,7 @@ Generates a unified Git diff against
 .Ql HEAD
 .Pq including newly added files via Ql git add -N
 and writes it to
-.Pa ${DIFF_DIR}/${PORTNAME}-${DISTVERSION}[-${PORTREVISION}].diff .
+.Pa ${DIFF_DIR}/\: Ns Ar portname Ns Pa -\: Ns Ar version Ns Pa .diff .
 .It
 Builds and tests the port inside a clean Poudriere jail via
 .Ql poudriere testport .
@@ -134,7 +134,7 @@ Use the specified Poudriere ports tree name
 Use the specified filesystem path to the Poudriere ports tree
 .Po
 default:
-.Pa /usr/local/poudriere/ports/ Ns Ar name ,
+.Pa /usr/local/\:poudriere/\:ports/\: Ns Ar name ,
 or
 .Ev POUDRIERE_PORTS
 .Pc .
@@ -191,4 +191,85 @@ is not specified.
 Default Poudriere ports tree name if
 .Fl p
 is not specified.
-.It Ev POUD
+.It Ev POUDRIERE_PORTS
+Default Poudriere ports tree directory if
+.Fl P
+is not specified.
+.It Ev PORT_SOURCE_DIR
+Default port skeleton source directory if
+.Fl s
+is not specified.
+.It Ev DIFF_DIR
+Default output directory for generated
+.Pa .diff
+files if
+.Fl d
+is not specified.
+.It Ev TMPDIR
+Base directory for temporary
+.Va DISTDIR
+downloads during
+.Ql make makesum
+.Pq default: Pa /tmp .
+.El
+.\" ###### Files ############################################################
+.Sh FILES
+.Bl -tag -width 4n
+.It Pa packaging/freebsd/Makefile
+Default upstream FreeBSD port
+.Pa Makefile
+location relative to the project root.
+.It Pa /usr/local/\:poudriere/\:ports/\:default
+Default Poudriere ports tree root directory.
+.It Pa \(ti/diff/ Ns Ar portname Ns - Ns Ar version Ns Pa .diff
+Default output path for the generated Bugzilla patch file.
+.El
+.\" ###### Exit status ######################################################
+.Sh EXIT STATUS
+The
+.Nm
+tool exits with 0 on success, and >0 if invalid options are given, updating or
+testing the port fails, or any static port check reports issues.
+.\" ###### Examples #########################################################
+.Sh EXAMPLES
+Update, test in Poudriere, print the Bugzilla template, and run static port
+checks from an upstream project root containing
+.Pa packaging/freebsd/Makefile :
+.Pp
+.Dl $ update-freebsd-port
+.Pp
+Update the Poudriere ports tree first and test against a specific FreeBSD jail:
+.Pp
+.Dl $ update-freebsd-port --update-ports --jail 143amd64-release
+.Pp
+Generate the diff in
+.Pa /tmp/diffs
+and run static port checks on local uncommitted changes without running
+.Ql git pull
+or
+.Ql poudriere testport :
+.Pp
+.Dl $ update-freebsd-port --no-git-pull --skip-testport --diff-dir /tmp/diffs
+.\" ###### See also #########################################################
+.Sh SEE ALSO
+.Xr bash 1 ,
+.Xr build-tool 1 ,
+.Xr getopt 1 ,
+.Xr git 1 ,
+.Xr make 1 ,
+.Xr portclippy 1 ,
+.Xr portfmt 1 ,
+.Xr portlint 1 ,
+.Xr rsync 1 ,
+.Xr shebangfix 1 ,
+.Xr ports 7 ,
+.Xr poudriere 8
+.\" ###### Notes ############################################################
+.Sh NOTES
+This program is part of Build-Tools.
+The latest version of Build-Tools can be found on the Build-Tools Homepage
+at
+.Lk https://www.nntb.no/\(tidreibh/build-tools/ "Build-Tools Homepage" .
+.\" ###### Authors ##########################################################
+.Sh AUTHORS
+.An Thomas Dreibholz Aq Mt thomas.dreibholz@gmail.com
