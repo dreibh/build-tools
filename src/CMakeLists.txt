@@ -177,4 +177,16 @@ IF (WITH_SOURCE_TOOLS)
               DESTINATION ${CMAKE_INSTALL_DATADIR}/bash-completion/completions
               RENAME      update-freebsd-port)
    ENDIF()
+
+   IF (CMAKE_SYSTEM_NAME MATCHES "NetBSD")
+      CONFIGURE_FILE(update-netbsd-port update-netbsd-port.versioned @ONLY)
+      SET_PROPERTY(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES update-netbsd-port.versioned)
+      INSTALL(PROGRAMS    ${CMAKE_CURRENT_BINARY_DIR}/update-netbsd-port.versioned
+              DESTINATION ${CMAKE_INSTALL_BINDIR}
+              RENAME      update-netbsd-port)
+      INSTALL(FILES       update-netbsd-port.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
+      INSTALL(FILES       update-netbsd-port.bash-completion
+              DESTINATION ${CMAKE_INSTALL_DATADIR}/bash-completion/completions
+              RENAME      update-netbsd-port)
+   ENDIF()
 ENDIF()

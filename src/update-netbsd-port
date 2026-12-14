@@ -1,0 +1,902 @@
+#!/usr/bin/env bash
+# ===========================================================================
+#                ____        _ _     _     _____           _
+#               | __ ) _   _(_) | __| |   |_   _|__   ___ | |___
+#               |  _ \| | | | | |/ _` |_____| |/ _ \ / _ \| / __|
+#               | |_) | |_| | | | (_| |_____| | (_) | (_) | \__ \
+#               |____/ \__,_|_|_|\__,_|     |_|\___/ \___/|_|___/
+#
+#                              --- Build-Tools ---
+#                    https://www.nntb.no/~dreibh/build-tools/
+# ===========================================================================
+#
+# Packaging Scripts
+# Copyright (C) 2025-2027 by Thomas Dreibholz
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <http://www.gnu.org/licenses/>.
+#
+# Contact: thomas.dreibholz@gmail.com
+
+# Bash options:
+set -euo pipefail
+
+
+currentTmpDir=""
+
+
+# ###### Clean up temporary directory #######################################
+# shellcheck disable=SC2317,SC2329
+cleanup()
+{
+   if [ -n "${currentTmpDir}" ] && [ -d "${currentTmpDir}" ] ; then
+      rm -rf "${currentTmpDir}"
+   fi
+}
+
+
+# ###### Version ############################################################
+version () {
+   echo "update-netbsd-port @PROJECT_VERSION_MAJOR@.@PROJECT_VERSION_MINOR@.@PROJECT_VERSION_PATCH@"
+   exit 0
+}
+
+
+# ------ BEGIN-OF-USAGE-BLOCK ------
+# ###### Usage ##############################################################
+usage () {
+   local program="$1"
+   local exitCode="$2"
+   local header=$'\x1b[4m'
+   local cmd=$'\x1b[1m'
+   local opt=$'\x1b[1m'
+   local arg=$'\x1b[4m'
+   local syn=$'\x1b[1m'
+   local reset=$'\x1b[0m'
+   local progname="${program##*/}"
+   local manpage="${cmd}${progname%.*}${reset}"
+   local homepage=$'[\x1b[1m\x1b]8;;@PROJECT_HOMEPAGE_URL@\a@PROJECT_HOMEPAGE_URL@\a\x1b]8;;\a\x1b[0m]'
+   local repository=$'[\x1b[1m\x1b]8;;@PROJECT_SOURCE_URL@\a@PROJECT_SOURCE_URL@\a\x1b]8;;\a\x1b[0m]'
+   cat >&2 <<EOF
+${header}Usage:${reset}
+${cmd}${program}${reset}
+	${syn}[${reset}${opt}-M${reset} ${syn}|${reset} ${opt}--main-pkgsrc${reset}${syn}]${reset}
+	${syn}[${reset}${opt}-c${reset} ${arg}conf${reset} ${syn}|${reset} ${opt}--pkg-comp-conf${reset} ${arg}conf${reset}${syn}]${reset}
+	${syn}[${reset}${opt}-m${reset} ${arg}mode${reset} ${syn}|${reset} ${opt}--build-mode${reset} ${arg}mode${reset}${syn}]${reset}
+	${syn}[${reset}${opt}-P${reset} ${arg}directory${reset} ${syn}|${reset} ${opt}--pkgsrc-dir${reset} ${arg}directory${reset}${syn}]${reset}
+	${syn}[${reset}${opt}-k${reset} ${arg}pkgpath${reset} ${syn}|${reset} ${opt}--pkgpath${reset} ${arg}pkgpath${reset}${syn}]${reset}
+	${syn}[${reset}${opt}-s${reset} ${arg}directory${reset} ${syn}|${reset} ${opt}--source-dir${reset} ${arg}directory${reset}${syn}]${reset}
+	${syn}[${reset}${opt}-d${reset} ${arg}directory${reset} ${syn}|${reset} ${opt}--diff-dir${reset} ${arg}directory${reset}${syn}]${reset}
+	${syn}[${reset}${opt}-u${reset} ${syn}|${reset} ${opt}--update-pkgsrc${reset}${syn}]${reset}
+	${syn}[${reset}${opt}-S${reset} ${syn}|${reset} ${opt}--skip-testbuild${reset}${syn}]${reset}
+	${syn}[${reset}${opt}-L${reset} ${syn}|${reset} ${opt}--skip-lint${reset}${syn}]${reset}
+	${syn}[${reset}${opt}-G${reset} ${syn}|${reset} ${opt}--no-git-pull${reset}${syn}]${reset}
+${cmd}${program}${reset}
+	${syn}[${reset}${opt}-h${reset} ${syn}|${reset} ${opt}--help${reset}${syn}]${reset}
+${cmd}${program}${reset}
+	${syn}[${reset}${opt}-v${reset} ${syn}|${reset} ${opt}--version${reset}${syn}]${reset}
+
+EOF
+   printf >&2 "For further information, see the man page for %s, read the documentation at %s, examine the source code at %s, or consult your favourite LLM.\n" \
+      "${manpage}" "${homepage}" "${repository}"
+   exit "${exitCode}"
+}
+# ------ END-OF-USAGE-BLOCK ------
+
+
+# ###### Execute command with root privileges ###############################
+run_priv()
+{
+   if [ "$(id -u)" -eq 0 ] ; then
+      "$@"
+   elif command -v sudo >/dev/null 2>&1 ; then
+      sudo "$@"
+   elif command -v doas >/dev/null 2>&1 ; then
+      doas "$@"
+   else
+      echo >&2 "ERROR: Root privileges (sudo or doas) are required to run: $*"
+      exit 1
+   fi
+}
+
+
+# ###### Execute command with privileges required for directory #############
+run_for_dir()
+{
+   local checkDir="$1"
+   shift
+   while [ ! -e "${checkDir}" ] && [ "${checkDir}" != "/" ] && [ "${checkDir}" != "." ] ; do
+      checkDir="$(dirname "${checkDir}")"
+   done
+   if [ -w "${checkDir}" ] ; then
+      "$@"
+   else
+      run_priv "$@"
+   fi
+}
+
+
+# ###### Print section banner (fallback if print-utf8 is absent) ############
+banner()
+{
+   if command -v print-utf8 >/dev/null 2>&1 ; then
+      print-utf8 -s "$1" "$2" "$3"
+   else
+      printf '%b======================================================================%b\n' "$1" "$3"
+   fi
+}
+
+
+# ###### Bootstrap category and package directory from Makefile #############
+bootstrap_pkg_vars()
+{
+   local makefile="$1"
+   awk '
+      BEGIN {
+         vars["PYPKGPREFIX"]    = "py"
+         vars["RUBY_PKGPREFIX"] = "ruby"
+         vars["PHP_PKG_PREFIX"] = "php"
+         vars["LUA_PKGPREFIX"]  = "lua"
+         line = ""
+      }
+      {
+         raw = $0
+         sub(/#.*/, "", raw)
+         if (raw ~ /\\[ \t]*$/) {
+            sub(/\\[ \t]*$/, " ", raw)
+            line = line raw
+            next
+         }
+         line = line raw
+         if (match(line, /^[ \t]*[A-Za-z0-9_]+[ \t]*(\+|=|\?|:)?=[ \t]*/)) {
+            lhs = substr(line, 1, RLENGTH)
+            rhs = substr(line, RLENGTH + 1)
+            gsub(/^[ \t]+|[ \t]+$/, "", rhs)
+            op_plus = (lhs ~ /\+=/)
+            sub(/^[ \t]*/, "", lhs)
+            sub(/[ \t]*(\+|=|\?|:)?=[ \t]*$/, "", lhs)
+            if (op_plus && (lhs in vars) && vars[lhs] != "") {
+               vars[lhs] = vars[lhs] " " rhs
+            }
+            else if (!(lhs in vars) || lhs !~ /\?=/) {
+               vars[lhs] = rhs
+            }
+         }
+         line = ""
+      }
+      function expand(val,    i, m, varname, repl) {
+         for (i = 0; i < 10; i++) {
+            if (match(val, /\$\{[A-Za-z0-9_]+\}/)) {
+               varname = substr(val, RSTART + 2, RLENGTH - 3)
+               repl = (varname in vars) ? vars[varname] : ""
+               val = substr(val, 1, RSTART - 1) repl substr(val, RSTART + RLENGTH)
+            }
+            else {
+               break
+            }
+         }
+         return val
+      }
+      END {
+         cats = expand(vars["CATEGORIES"])
+         n = split(cats, cat_arr, /[ \t]+/)
+         main_cat = ""
+         for (i = 1; i <= n; i++) {
+            if (cat_arr[i] != "" && cat_arr[i] != "wip") {
+               main_cat = cat_arr[i]
+               break
+            }
+         }
+         if (main_cat == "" && n >= 1) {
+            main_cat = cat_arr[1]
+         }
+
+         pkgname = expand(vars["PKGNAME"])
+         distname = expand(vars["DISTNAME"])
+         candidate = ""
+         if (pkgname != "" && index(pkgname, "${") == 0) {
+            candidate = pkgname
+         }
+         else if (distname != "" && index(distname, "${") == 0) {
+            candidate = distname
+         }
+         else if (vars["GITHUB_PROJECT"] != "") {
+            candidate = expand(vars["GITHUB_PROJECT"])
+         }
+         else if (vars["PORTNAME"] != "") {
+            candidate = expand(vars["PORTNAME"])
+         }
+         sub(/-[0-9][^-]*$/, "", candidate)
+
+         printf "%s\n%s\n", main_cat, candidate
+      }
+   ' "${makefile}"
+}
+
+
+# ###### Register package SUBDIR entry in wip/Makefile ######################
+ensure_wip_subdir()
+{
+   local wipDir="$1"
+   local pkgDir="$2"
+   local wipMakefile="${wipDir}/Makefile"
+
+   if [ ! -f "${wipMakefile}" ] ; then
+      return 0
+   fi
+   if awk -v pkg="${pkgDir}" '$1 == "SUBDIR+=" && $2 == pkg { found = 1 } END { exit (found ? 0 : 1) }' "${wipMakefile}" ; then
+      return 0
+   fi
+
+   LC_ALL=C awk -v pkg="${pkgDir}" '
+      BEGIN {
+         inserted = 0
+      }
+      !inserted && $1 == "SUBDIR+=" && $2 > pkg {
+         printf "SUBDIR+=\t%s\n", pkg
+         inserted = 1
+      }
+      !inserted && /^\.include([ \t]|$)/ {
+         printf "SUBDIR+=\t%s\n\n", pkg
+         inserted = 1
+      }
+      {
+         print $0
+      }
+      END {
+         if (!inserted) {
+            printf "SUBDIR+=\t%s\n", pkg
+         }
+      }
+   ' "${wipMakefile}" > "${currentTmpDir}/wip-Makefile"
+
+   run_for_dir "${wipDir}" cp "${currentTmpDir}/wip-Makefile" "${wipMakefile}"
+}
+
+
+
+# ###### Main program #######################################################
+trap cleanup EXIT INT TERM
+
+# ====== Handle arguments ===================================================
+UNAME="$(uname)"
+case "${UNAME}" in
+   FreeBSD)
+      GETOPT="$(PATH="/usr/local/bin:${PATH}" command -v getopt || true)"
+      ;;
+   NetBSD)
+      GETOPT="$(PATH="/usr/pkg/bin:${PATH}" command -v getopt || true)"
+      ;;
+   OpenBSD)
+      GETOPT="$(command -v gnugetopt || true)"
+      ;;
+   SunOS)
+      GETOPT="$(PATH="/usr/gnu/bin:${PATH}" command -v getopt || true)"
+      ;;
+   Darwin)
+      GETOPT="$(env PATH="/opt/homebrew/opt/gnu-getopt/bin:/usr/local/opt/gnu-getopt/bin:/opt/local/bin:${PATH}" command -v getopt || true)"
+      ;;
+   *)
+      GETOPT="$(command -v getopt || true)"
+      ;;
+esac
+getoptStatus=0
+if [ -n "${GETOPT}" ] ; then
+   "${GETOPT}" -T >/dev/null 2>&1 || getoptStatus=$?
+fi
+if [ -z "${GETOPT}" ] || [ "${getoptStatus}" -ne 4 ] ; then
+   echo >&2 "ERROR: Enhanced/GNU getopt is required!"
+   exit 1
+fi
+
+if ! options="$("${GETOPT}" -o hvMc:m:P:k:s:d:uSLG --long help,version,main-pkgsrc,pkg-comp-conf:,build-mode:,pkgsrc-dir:,pkgpath:,source-dir:,diff-dir:,update-pkgsrc,skip-testbuild,skip-lint,no-git-pull -a -- "$@")" ; then
+   usage "$0" 1
+fi
+
+USER_HOME="${HOME:-~}"
+MAIN_PKGSRC=0
+PKG_COMP_CONF="${PKG_COMP_CONF:-default}"
+BUILD_MODE="${PKG_BUILD_MODE:-auto}"
+PKGSRCDIR="${PKGSRCDIR:-/usr/pkgsrc}"
+PKGPATH_OVERRIDE="${PKGPATH:-}"
+PORT_SOURCE_DIR="${PORT_SOURCE_DIR:-}"
+DIFF_DIR="${DIFF_DIR:-${USER_HOME}/diff}"
+UPDATE_PKGSRC=0
+SKIP_TESTBUILD=0
+SKIP_LINT=0
+GIT_PULL=1
+
+eval set -- "${options}"
+while [ $# -gt 0 ] ; do
+   case "$1" in
+      -h | --help)
+         usage "$0" 0
+         ;;
+      -v | --version)
+         version
+         ;;
+      -M | --main-pkgsrc)
+         MAIN_PKGSRC=1
+         ;;
+      -c | --pkg-comp-conf)
+         PKG_COMP_CONF="$2"
+         shift
+         ;;
+      -m | --build-mode)
+         BUILD_MODE="$2"
+         shift
+         ;;
+      -P | --pkgsrc-dir)
+         PKGSRCDIR="$2"
+         shift
+         ;;
+      -k | --pkgpath)
+         PKGPATH_OVERRIDE="$2"
+         shift
+         ;;
+      -s | --source-dir)
+         PORT_SOURCE_DIR="$2"
+         shift
+         ;;
+      -d | --diff-dir)
+         DIFF_DIR="$2"
+         shift
+         ;;
+      -u | --update-pkgsrc)
+         UPDATE_PKGSRC=1
+         ;;
+      -S | --skip-testbuild)
+         SKIP_TESTBUILD=1
+         ;;
+      -L | --skip-lint)
+         SKIP_LINT=1
+         ;;
+      -G | --no-git-pull)
+         GIT_PULL=0
+         ;;
+      --)
+         shift
+         break
+         ;;
+   esac
+   shift
+done
+
+if [ $# -gt 0 ] ; then
+   echo >&2 "ERROR: Unexpected argument: $1!"
+   usage "$0" 1
+fi
+
+case "${BUILD_MODE}" in
+   auto | pkg_comp | direct)
+      ;;
+   *)
+      echo >&2 "ERROR: Invalid build mode '${BUILD_MODE}' (expected: auto, pkg_comp, or direct)!"
+      usage "$0" 1
+      ;;
+esac
+
+if [ -n "${PKGPATH_OVERRIDE}" ] && [[ ! "${PKGPATH_OVERRIDE}" =~ ^[^/.][^/]*/[^/.][^/]*$ ]] ; then
+   echo >&2 "ERROR: Invalid pkgpath '${PKGPATH_OVERRIDE}' (expected: <category>/<package>)!"
+   exit 1
+fi
+
+PKGSRCDIR="${PKGSRCDIR%/}"
+export PKGSRCDIR
+
+# ====== Locate NetBSD make (bmake) =========================================
+BMAKE="${BMAKE:-}"
+if [ -z "${BMAKE}" ] ; then
+   for candidate in \
+      "$(command -v bmake || true)" \
+      /usr/pkg/bin/bmake \
+      /opt/pkg/bin/bmake \
+      /usr/local/bin/bmake
+   do
+      if [ -n "${candidate}" ] && [ -x "${candidate}" ] ; then
+         BMAKE="${candidate}"
+         break
+      fi
+   done
+   if [ -z "${BMAKE}" ] && [ "${UNAME}" = "NetBSD" ] && [ -x /usr/bin/make ] ; then
+      BMAKE="/usr/bin/make"
+   fi
+fi
+if [ -z "${BMAKE}" ] || ! command -v "${BMAKE}" >/dev/null 2>&1 ; then
+   echo >&2 "ERROR: NetBSD make (bmake) is required!"
+   exit 1
+fi
+
+# ====== Locate and update package source directory =========================
+if [ -z "${PORT_SOURCE_DIR}" ] ; then
+   if [ -f "packaging/netbsd/Makefile" ] ; then
+      PORT_SOURCE_DIR="packaging/netbsd"
+   elif [ -f "packaging/pkgsrc/Makefile" ] ; then
+      PORT_SOURCE_DIR="packaging/pkgsrc"
+   elif [ -f "Makefile" ] && grep -q "bsd\.pkg\.mk" Makefile ; then
+      PORT_SOURCE_DIR="."
+   else
+      echo >&2 "ERROR: Cannot find NetBSD pkgsrc Makefile (expected packaging/netbsd/Makefile)!"
+      exit 1
+   fi
+elif [ ! -f "${PORT_SOURCE_DIR}/Makefile" ] ; then
+   echo >&2 "ERROR: NetBSD pkgsrc Makefile not found in ${PORT_SOURCE_DIR}!"
+   exit 1
+fi
+
+ABS_SOURCE_DIR="$(cd "${PORT_SOURCE_DIR}" && pwd)"
+if [ "${GIT_PULL}" -eq 1 ] ; then
+   (
+      cd "${ABS_SOURCE_DIR}"
+      git pull
+   )
+fi
+
+mapfile -t BOOT_VARS < <(bootstrap_pkg_vars "${ABS_SOURCE_DIR}/Makefile")
+BOOT_CATEGORY="${BOOT_VARS[0]:-}"
+BOOT_PKGDIR="${BOOT_VARS[1]:-}"
+
+if [ -z "${BOOT_PKGDIR}" ] ; then
+   baseName="$(basename "${ABS_SOURCE_DIR}")"
+   if [ "${baseName}" != "netbsd" ] && [ "${baseName}" != "pkgsrc" ] && [ "${baseName}" != "packaging" ] ; then
+      BOOT_PKGDIR="${baseName}"
+   else
+      repoDir="$(basename "$(dirname "$(dirname "${ABS_SOURCE_DIR}")")")"
+      if [ -n "${repoDir}" ] && [ "${repoDir}" != "/" ] && [ "${repoDir}" != "." ] ; then
+         BOOT_PKGDIR="${repoDir}"
+      fi
+   fi
+fi
+
+if [ -n "${PKGPATH_OVERRIDE}" ] ; then
+   TARGET_CATEGORY="${PKGPATH_OVERRIDE%%/*}"
+   PKGDIR="${PKGPATH_OVERRIDE#*/}"
+   if [ -z "${BOOT_CATEGORY}" ] ; then
+      BOOT_CATEGORY="${TARGET_CATEGORY}"
+   fi
+else
+   PKGDIR="${BOOT_PKGDIR}"
+   if [ "${MAIN_PKGSRC}" -eq 1 ] ; then
+      TARGET_CATEGORY="${BOOT_CATEGORY}"
+   else
+      TARGET_CATEGORY="wip"
+   fi
+fi
+
+if [ -z "${PKGDIR}" ] || [ -z "${TARGET_CATEGORY}" ] ; then
+   echo >&2 "ERROR: Cannot determine target package path from ${ABS_SOURCE_DIR}/Makefile; specify --pkgpath <category>/<package>!"
+   exit 1
+fi
+MAIN_CATEGORY="${BOOT_CATEGORY:-${TARGET_CATEGORY}}"
+TARGET_PKGPATH="${TARGET_CATEGORY}/${PKGDIR}"
+
+# ====== Verify and optionally update pkgsrc / pkgsrc-wip ===================
+if [ ! -d "${PKGSRCDIR}" ] || [ ! -f "${PKGSRCDIR}/mk/bsd.pkg.mk" ] ; then
+   echo >&2 "ERROR: Valid pkgsrc tree not found at ${PKGSRCDIR} (missing mk/bsd.pkg.mk)!"
+   exit 1
+fi
+
+if [ "${UPDATE_PKGSRC}" -eq 1 ] ; then
+   if git -C "${PKGSRCDIR}" rev-parse --is-inside-work-tree >/dev/null 2>&1 ; then
+      run_for_dir "${PKGSRCDIR}" git -C "${PKGSRCDIR}" pull --ff-only
+   elif [ -d "${PKGSRCDIR}/CVS" ] && command -v cvs >/dev/null 2>&1 ; then
+      (
+         cd "${PKGSRCDIR}"
+         run_for_dir "${PKGSRCDIR}" cvs -q update -dP
+      )
+   fi
+   if [ "${TARGET_CATEGORY}" = "wip" ] && [ -d "${PKGSRCDIR}/wip" ] && \
+      git -C "${PKGSRCDIR}/wip" rev-parse --is-inside-work-tree >/dev/null 2>&1 ; then
+      run_for_dir "${PKGSRCDIR}/wip" git -C "${PKGSRCDIR}/wip" pull -r
+   fi
+fi
+
+if [ "${TARGET_CATEGORY}" = "wip" ] && [ ! -d "${PKGSRCDIR}/wip" ] ; then
+   echo >&2 "ERROR: pkgsrc-wip directory ${PKGSRCDIR}/wip does not exist (clone git://wip.pkgsrc.org/pkgsrc-wip.git into ${PKGSRCDIR}/wip)!"
+   exit 1
+fi
+
+currentTmpDir="$(mktemp -d "${TMPDIR:-/tmp}/${PKGDIR}-pkgsrc.XXXXXX")"
+
+# ====== Sync package into pkgsrc-wip or main pkgsrc tree ===================
+TARGET_PKG_DIR="${PKGSRCDIR}/${TARGET_PKGPATH}"
+IS_EXISTING_MAIN_PKG=0
+MAIN_BASELINE_SNAPSHOT=""
+
+if [ "${TARGET_CATEGORY}" = "wip" ] ; then
+   WIP_DIR="${PKGSRCDIR}/wip"
+   if [ -n "${MAIN_CATEGORY}" ] && [ "${MAIN_CATEGORY}" != "wip" ] && \
+      [ -f "${PKGSRCDIR}/${MAIN_CATEGORY}/${PKGDIR}/Makefile" ] ; then
+      IS_EXISTING_MAIN_PKG=1
+   fi
+   if git -C "${WIP_DIR}" rev-parse --is-inside-work-tree >/dev/null 2>&1 ; then
+      if run_for_dir "${WIP_DIR}" git -C "${WIP_DIR}" cat-file -e "HEAD:${PKGDIR}/Makefile" 2>/dev/null ; then
+         run_for_dir "${WIP_DIR}" git -C "${WIP_DIR}" reset -q HEAD -- "${PKGDIR}" || true
+         run_for_dir "${WIP_DIR}" git -C "${WIP_DIR}" checkout -q HEAD -- "${PKGDIR}"
+         run_for_dir "${WIP_DIR}" git -C "${WIP_DIR}" clean -fdq -- "${PKGDIR}"
+      else
+         run_for_dir "${WIP_DIR}" git -C "${WIP_DIR}" rm -rfq --cached --ignore-unmatch -- "${PKGDIR}" || true
+         run_for_dir "${WIP_DIR}" rm -rf "${TARGET_PKG_DIR}"
+         run_for_dir "${WIP_DIR}" mkdir -p "${TARGET_PKG_DIR}"
+      fi
+   else
+      run_for_dir "${WIP_DIR}" mkdir -p "${TARGET_PKG_DIR}"
+   fi
+else
+   if git -C "${PKGSRCDIR}" rev-parse --is-inside-work-tree >/dev/null 2>&1 ; then
+      if run_for_dir "${PKGSRCDIR}" git -C "${PKGSRCDIR}" cat-file -e "HEAD:${TARGET_PKGPATH}/Makefile" 2>/dev/null ; then
+         IS_EXISTING_MAIN_PKG=1
+         run_for_dir "${PKGSRCDIR}" git -C "${PKGSRCDIR}" reset -q HEAD -- "${TARGET_PKGPATH}" || true
+         run_for_dir "${PKGSRCDIR}" git -C "${PKGSRCDIR}" checkout -q HEAD -- "${TARGET_PKGPATH}"
+         run_for_dir "${PKGSRCDIR}" git -C "${PKGSRCDIR}" clean -fdq -- "${TARGET_PKGPATH}"
+      else
+         IS_EXISTING_MAIN_PKG=0
+         run_for_dir "${PKGSRCDIR}" git -C "${PKGSRCDIR}" rm -rfq --cached --ignore-unmatch -- "${TARGET_PKGPATH}" || true
+         run_for_dir "${PKGSRCDIR}" rm -rf "${TARGET_PKG_DIR}"
+         run_for_dir "${PKGSRCDIR}" mkdir -p "${TARGET_PKG_DIR}"
+      fi
+   else
+      MAIN_BASELINE_SNAPSHOT="${currentTmpDir}/orig"
+      mkdir -p "${MAIN_BASELINE_SNAPSHOT}/a"
+      if [ -d "${TARGET_PKG_DIR}/CVS" ] && command -v cvs >/dev/null 2>&1 ; then
+         IS_EXISTING_MAIN_PKG=1
+         (
+            cd "${TARGET_PKG_DIR}"
+            run_for_dir "${TARGET_PKG_DIR}" cvs -q update -dPC
+         )
+      elif [ -f "${TARGET_PKG_DIR}/Makefile" ] ; then
+         IS_EXISTING_MAIN_PKG=1
+      fi
+      if [ "${IS_EXISTING_MAIN_PKG}" -eq 1 ] ; then
+         mkdir -p "${MAIN_BASELINE_SNAPSHOT}/a/${TARGET_PKGPATH}"
+         rsync -a \
+            --exclude='CVS' \
+            --exclude='.git*' \
+            --exclude='work*' \
+            "${TARGET_PKG_DIR}/" "${MAIN_BASELINE_SNAPSHOT}/a/${TARGET_PKGPATH}/"
+      fi
+      run_for_dir "${PKGSRCDIR}/${TARGET_CATEGORY}" mkdir -p "${TARGET_PKG_DIR}"
+   fi
+fi
+
+if [ "${ABS_SOURCE_DIR}" != "${TARGET_PKG_DIR}" ] ; then
+   run_for_dir "${TARGET_PKG_DIR}" rsync -a --no-owner --no-group --info=progress2 --delete \
+      --exclude='CVS' \
+      --exclude='.git*' \
+      --exclude='work*' \
+      "${ABS_SOURCE_DIR}/" "${TARGET_PKG_DIR}/"
+fi
+
+if [ "${TARGET_CATEGORY}" = "wip" ] ; then
+   ensure_wip_subdir "${PKGSRCDIR}/wip" "${PKGDIR}"
+fi
+
+cd "${TARGET_PKG_DIR}"
+
+# ====== Query package metadata via bmake ===================================
+PKGBASE="$("${BMAKE}" show-var VARNAME=PKGBASE)"
+CATEGORIES_ALL="$("${BMAKE}" show-var VARNAME=CATEGORIES)"
+RESOLVED_MAIN_CAT="$(printf '%s\n' "${CATEGORIES_ALL}" | awk '{ for (i = 1; i <= NF; i++) if ($i != "wip") { print $i; exit } if (NF >= 1) print $1 }')"
+if [ -n "${RESOLVED_MAIN_CAT}" ] ; then
+   MAIN_CATEGORY="${RESOLVED_MAIN_CAT}"
+fi
+if [ "${TARGET_CATEGORY}" = "wip" ] ; then
+   if [ -n "${MAIN_CATEGORY}" ] && [ "${MAIN_CATEGORY}" != "wip" ] && \
+      [ -f "${PKGSRCDIR}/${MAIN_CATEGORY}/${PKGDIR}/Makefile" ] ; then
+      IS_EXISTING_MAIN_PKG=1
+   else
+      IS_EXISTING_MAIN_PKG=0
+   fi
+fi
+
+PKGVERSION_NOREV="$("${BMAKE}" show-var VARNAME=PKGVERSION_NOREV)"
+RAW_PKGREVISION="$("${BMAKE}" show-var VARNAME=PKGREVISION)"
+if [ -n "${RAW_PKGREVISION}" ] && [ "${RAW_PKGREVISION}" != "0" ] ; then
+   PKGREVISION_SUFFIX="nb${RAW_PKGREVISION}"
+else
+   PKGREVISION_SUFFIX=""
+fi
+
+HOMEPAGE="$("${BMAKE}" show-var VARNAME=HOMEPAGE | awk '{ print $1 }')"
+PRIMARY_MASTER_SITE="$("${BMAKE}" show-var VARNAME=MASTER_SITES | awk '{ print $1 }')"
+PKG_COMMENT="$("${BMAKE}" show-var VARNAME=COMMENT)"
+MAINTAINER="$("${BMAKE}" show-var VARNAME=MAINTAINER)"
+
+if [ -n "${HOMEPAGE}" ] ; then
+   URL="${HOMEPAGE}"
+elif [[ "${PRIMARY_MASTER_SITE}" =~ ^(.*/)download/*$ ]] ; then
+   URL="${BASH_REMATCH[1]}"
+else
+   URL="${PRIMARY_MASTER_SITE}"
+fi
+
+echo "Processing ${TARGET_PKGPATH} -> ${MAIN_CATEGORY}/${PKGDIR} (${PKGBASE}-${PKGVERSION_NOREV}${PKGREVISION_SUFFIX}) ..."
+
+# ====== Update distinfo and patch checksums ================================
+mkdir -p "${currentTmpDir}/distdir" "${currentTmpDir}/wrkobjdir"
+run_for_dir "${TARGET_PKG_DIR}" "${BMAKE}" \
+   DISTDIR="${currentTmpDir}/distdir" \
+   WRKOBJDIR="${currentTmpDir}/wrkobjdir" \
+   distinfo
+
+if compgen -G "patches/patch-*" >/dev/null ; then
+   run_for_dir "${TARGET_PKG_DIR}" "${BMAKE}" \
+      WRKOBJDIR="${currentTmpDir}/wrkobjdir" \
+      makepatchsum
+fi
+
+if [ "${ABS_SOURCE_DIR}" != "${TARGET_PKG_DIR}" ] && \
+   [ -f "${TARGET_PKG_DIR}/distinfo" ] && [ -w "${ABS_SOURCE_DIR}" ] ; then
+   cp "${TARGET_PKG_DIR}/distinfo" "${ABS_SOURCE_DIR}/distinfo"
+fi
+
+# ====== Prepare COMMIT_MSG for pkgsrc-wip ==================================
+if [ "${TARGET_CATEGORY}" = "wip" ] && [ ! -f "${ABS_SOURCE_DIR}/COMMIT_MSG" ] ; then
+   if [ "${IS_EXISTING_MAIN_PKG}" -eq 1 ] ; then
+      cat > "${currentTmpDir}/COMMIT_MSG" <<EOF
+${MAIN_CATEGORY}/${PKGDIR}: Update to ${PKGVERSION_NOREV}
+
+Update prepared in wip/${PKGDIR}.
+
+Upstream changes:
+- Update to ${PKGVERSION_NOREV}.
+EOF
+   else
+      {
+         printf '%s/%s: Add %s version %s\n\n' "${MAIN_CATEGORY}" "${PKGDIR}" "${PKGBASE}" "${PKGVERSION_NOREV}"
+         if [ -f "${TARGET_PKG_DIR}/DESCR" ] ; then
+            cat "${TARGET_PKG_DIR}/DESCR"
+         elif [ -n "${PKG_COMMENT}" ] ; then
+            printf '%s\n' "${PKG_COMMENT}"
+         fi
+      } > "${currentTmpDir}/COMMIT_MSG"
+   fi
+   run_for_dir "${TARGET_PKG_DIR}" cp "${currentTmpDir}/COMMIT_MSG" "${TARGET_PKG_DIR}/COMMIT_MSG"
+fi
+
+# ====== Generate unified diff and GNATS PR template ========================
+mkdir -p "${DIFF_DIR}"
+DIFF_BASE="${PKGBASE}-${PKGVERSION_NOREV}${PKGREVISION_SUFFIX}"
+DIFF_FILE="${DIFF_BASE}.diff"
+PR_FILE="${DIFF_BASE}.pr"
+RAW_DIFF="${currentTmpDir}/${DIFF_FILE}"
+
+if [ "${TARGET_CATEGORY}" = "wip" ] ; then
+   if git -C "${PKGSRCDIR}/wip" rev-parse --is-inside-work-tree >/dev/null 2>&1 ; then
+      run_for_dir "${PKGSRCDIR}/wip" git -C "${PKGSRCDIR}/wip" add -N -- "${PKGDIR}"
+   fi
+   mkdir -p "${currentTmpDir}/diff/a" "${currentTmpDir}/diff/b/${MAIN_CATEGORY}/${PKGDIR}"
+   if [ "${IS_EXISTING_MAIN_PKG}" -eq 1 ] ; then
+      mkdir -p "${currentTmpDir}/diff/a/${MAIN_CATEGORY}/${PKGDIR}"
+      rsync -a \
+         --exclude='CVS' \
+         --exclude='.git*' \
+         --exclude='work*' \
+         "${PKGSRCDIR}/${MAIN_CATEGORY}/${PKGDIR}/" "${currentTmpDir}/diff/a/${MAIN_CATEGORY}/${PKGDIR}/"
+   fi
+   rsync -a \
+      --exclude='CVS' \
+      --exclude='.git*' \
+      --exclude='work*' \
+      --exclude='COMMIT_MSG' \
+      --exclude='TODO' \
+      "${TARGET_PKG_DIR}/" "${currentTmpDir}/diff/b/${MAIN_CATEGORY}/${PKGDIR}/"
+   diffRc=0
+   (
+      cd "${currentTmpDir}/diff"
+      diff -ruN "a/${MAIN_CATEGORY}/${PKGDIR}" "b/${MAIN_CATEGORY}/${PKGDIR}"
+   ) > "${RAW_DIFF}" || diffRc=$?
+   if [ "${diffRc}" -gt 1 ] ; then
+      echo >&2 "ERROR: Failed to generate unified diff (exit code ${diffRc})!"
+      exit "${diffRc}"
+   fi
+   tee "${DIFF_DIR}/${DIFF_FILE}" < "${RAW_DIFF}"
+elif git -C "${PKGSRCDIR}" rev-parse --is-inside-work-tree >/dev/null 2>&1 ; then
+   run_for_dir "${PKGSRCDIR}" git -C "${PKGSRCDIR}" add -N -- "${TARGET_PKGPATH}"
+   run_for_dir "${PKGSRCDIR}" git -C "${PKGSRCDIR}" diff HEAD -- "${TARGET_PKGPATH}" | tee "${DIFF_DIR}/${DIFF_FILE}"
+else
+   mkdir -p "${MAIN_BASELINE_SNAPSHOT}/b/${TARGET_PKGPATH}"
+   rsync -a \
+      --exclude='CVS' \
+      --exclude='.git*' \
+      --exclude='work*' \
+      "${TARGET_PKG_DIR}/" "${MAIN_BASELINE_SNAPSHOT}/b/${TARGET_PKGPATH}/"
+   diffRc=0
+   (
+      cd "${MAIN_BASELINE_SNAPSHOT}"
+      diff -ruN "a/${TARGET_PKGPATH}" "b/${TARGET_PKGPATH}"
+   ) > "${RAW_DIFF}" || diffRc=$?
+   if [ "${diffRc}" -gt 1 ] ; then
+      echo >&2 "ERROR: Failed to generate unified diff (exit code ${diffRc})!"
+      exit "${diffRc}"
+   fi
+   tee "${DIFF_DIR}/${DIFF_FILE}" < "${RAW_DIFF}"
+fi
+
+if [ ! -s "${DIFF_DIR}/${DIFF_FILE}" ] ; then
+   echo >&2 "WARNING: Generated diff ${DIFF_DIR}/${DIFF_FILE} is empty!"
+fi
+
+# ====== Test package build (pkg_comp or bmake PKG_DEVELOPER=yes) ===========
+if [ "${SKIP_TESTBUILD}" -eq 0 ] ; then
+   EFFECTIVE_BUILD_MODE="${BUILD_MODE}"
+   if [ "${EFFECTIVE_BUILD_MODE}" = "auto" ] ; then
+      if command -v pkg_comp >/dev/null 2>&1 && {
+         [ -f "${PKG_COMP_CONF}" ] ||
+         [ -f "/usr/pkg/etc/pkg_comp/${PKG_COMP_CONF}.conf" ] ||
+         [ -f "/etc/pkg_comp/${PKG_COMP_CONF}.conf" ] ;
+      } ; then
+         EFFECTIVE_BUILD_MODE="pkg_comp"
+      else
+         EFFECTIVE_BUILD_MODE="direct"
+      fi
+   fi
+
+   if [ "${EFFECTIVE_BUILD_MODE}" = "pkg_comp" ] ; then
+      if ! command -v pkg_comp >/dev/null 2>&1 ; then
+         echo >&2 "ERROR: pkg_comp is not installed (pkgtools/pkg_comp)!"
+         exit 1
+      fi
+      run_priv pkg_comp -c "${PKG_COMP_CONF}" build "${TARGET_PKGPATH}"
+   else
+      mkdir -p "${currentTmpDir}/packages" "${currentTmpDir}/wrkobjdir"
+      run_for_dir "${TARGET_PKG_DIR}" "${BMAKE}" \
+         PKG_DEVELOPER=yes \
+         WRKOBJDIR="${currentTmpDir}/wrkobjdir" \
+         PACKAGES="${currentTmpDir}/packages" \
+         clean package
+      TEST_TARGET_VAL="$("${BMAKE}" show-var VARNAME=TEST_TARGET)"
+      if [ -n "${TEST_TARGET_VAL}" ] ; then
+         run_for_dir "${TARGET_PKG_DIR}" "${BMAKE}" \
+            PKG_DEVELOPER=yes \
+            WRKOBJDIR="${currentTmpDir}/wrkobjdir" \
+            PACKAGES="${currentTmpDir}/packages" \
+            test
+      fi
+      run_for_dir "${TARGET_PKG_DIR}" "${BMAKE}" \
+         WRKOBJDIR="${currentTmpDir}/wrkobjdir" \
+         clean
+   fi
+fi
+
+# ====== Show NetBSD pkgsrc-wip / GNATS submission template =================
+if [ "${IS_EXISTING_MAIN_PKG}" -eq 1 ] ; then
+   SUMMARY="${MAIN_CATEGORY}/${PKGDIR}: Update to ${PKGVERSION_NOREV}"
+   TECH_PKG_SUBJECT="Request for update: ${MAIN_CATEGORY}/${PKGDIR} to ${PKGVERSION_NOREV}"
+   DESCRIPTION="The latest upstream version of ${PKGBASE} is ${PKGVERSION_NOREV}."$'\n'"Therefore, the pkgsrc package ${MAIN_CATEGORY}/${PKGDIR} needs an update."
+   if [ "${TARGET_CATEGORY}" = "wip" ] ; then
+      TECH_PKG_SUBJECT="${TECH_PKG_SUBJECT} (via wip/${PKGDIR})"
+      FIX_NOTE="The update has been prepared and tested in wip/${PKGDIR} (with COMMIT_MSG),"$'\n'"and the unified diff ${DIFF_FILE} against ${MAIN_CATEGORY}/${PKGDIR} is included below."
+   else
+      FIX_NOTE="Apply the unified diff ${DIFF_FILE} included below."
+   fi
+else
+   SUMMARY="${MAIN_CATEGORY}/${PKGDIR}: Add ${PKGBASE} version ${PKGVERSION_NOREV}"
+   TECH_PKG_SUBJECT="Request for import: wip/${PKGDIR} (${MAIN_CATEGORY}/${PKGDIR})"
+   if [ -f "${TARGET_PKG_DIR}/DESCR" ] ; then
+      DESCR_BODY="$(cat "${TARGET_PKG_DIR}/DESCR")"
+   else
+      DESCR_BODY="${PKG_COMMENT}"
+   fi
+   DESCRIPTION="Please import ${PKGBASE} ${PKGVERSION_NOREV} as ${MAIN_CATEGORY}/${PKGDIR}."$'\n\n'"${DESCR_BODY}"
+   if [ "${TARGET_CATEGORY}" = "wip" ] ; then
+      FIX_NOTE="Packaged and tested in pkgsrc-wip as wip/${PKGDIR} (with COMMIT_MSG),"$'\n'"or apply the unified diff ${DIFF_FILE} included below."
+   else
+      FIX_NOTE="Apply the unified diff ${DIFF_FILE} included below."
+   fi
+fi
+
+GIT_USER_NAME="$(git config user.name 2>/dev/null || true)"
+GIT_USER_EMAIL="$(git config user.email 2>/dev/null || true)"
+SUBMITTER_NAME="${GIT_USER_NAME:-${USER:-Maintainer}}"
+if [ -n "${GIT_USER_EMAIL}" ] && [ -n "${GIT_USER_NAME}" ] ; then
+   SUBMITTER_FROM="${GIT_USER_NAME} <${GIT_USER_EMAIL}>"
+elif [ -n "${GIT_USER_EMAIL}" ] ; then
+   SUBMITTER_FROM="${GIT_USER_EMAIL}"
+elif [ -n "${MAINTAINER}" ] ; then
+   SUBMITTER_FROM="${MAINTAINER}"
+else
+   SUBMITTER_FROM="${USER:-user}@localhost"
+fi
+ENV_UNAME="$(uname -a)"
+
+{
+   cat <<EOF
+SEND-PR: -*- send-pr -*-
+To: gnats-bugs@NetBSD.org
+Subject: ${SUMMARY}
+From: ${SUBMITTER_FROM}
+Reply-To: ${SUBMITTER_FROM}
+X-send-pr-version: 3.95
+
+>Submitter-Id:	net
+>Originator:	${SUBMITTER_NAME}
+>Organization:
+>Confidential:	no
+>Synopsis:	${SUMMARY}
+>Severity:	non-critical
+>Priority:	low
+>Category:	pkg
+>Class:		change-request
+>Release:	pkgsrc-current
+>Environment:
+	${ENV_UNAME}
+>Description:
+${DESCRIPTION}
+URL: ${URL}
+>How-To-Repeat:
+	n/a
+>Fix:
+${FIX_NOTE}
+
+EOF
+   cat "${DIFF_DIR}/${DIFF_FILE}"
+} > "${DIFF_DIR}/${PR_FILE}"
+
+banner "\e[34m====== NetBSD pkgsrc / GNATS Submission Template " "=" "=\e[0m"
+echo ""
+echo -e "Synopsis:     \e[34m${SUMMARY}\e[0m"
+echo ""
+echo -e "Category:     \e[33mpkg\e[0m"
+echo -e "Class:        \e[33mchange-request\e[0m"
+echo -e "Severity:     \e[33mnon-critical\e[0m"
+echo -e "Priority:     \e[33mlow\e[0m"
+echo -e "URL:          \e[34m${URL}\e[0m"
+echo -e "Diff File:    \e[34m${DIFF_DIR}/${DIFF_FILE}\e[0m"
+echo -e "GNATS PR:     \e[34m${DIFF_DIR}/${PR_FILE}\e[0m"
+if [ "${TARGET_CATEGORY}" = "wip" ] ; then
+   echo -e "WIP Package:  \e[34m${TARGET_PKG_DIR}\e[0m"
+   echo -e "Commit Msg:   \e[34m${TARGET_PKG_DIR}/COMMIT_MSG\e[0m"
+fi
+echo ""
+echo "Description:"
+echo -e "---\e[34m"
+printf '%s\n\nFix: %s\n' "${DESCRIPTION}" "${FIX_NOTE}"
+echo -e "\e[0m---"
+if [ "${TARGET_CATEGORY}" = "wip" ] ; then
+   echo ""
+   echo "Commit & push to pkgsrc-wip:"
+   echo -e "  \e[33mgit -C ${PKGSRCDIR}/wip add Makefile ${PKGDIR}\e[0m"
+   echo -e "  \e[33mgit -C ${PKGSRCDIR}/wip commit -m \"${PKGDIR}: Update to ${PKGVERSION_NOREV}\"\e[0m"
+   echo -e "  \e[33mgit -C ${PKGSRCDIR}/wip push\e[0m"
+   echo ""
+   echo "tech-pkg@NetBSD.org subject:"
+   echo -e "  \e[34m${TECH_PKG_SUBJECT}\e[0m"
+fi
+echo ""
+banner "\e[34m=" "=" "=\e[0m"
+echo ""
+echo "Submit GNATS PR via send-pr(1) or web form:"
+echo ""
+echo -e "  \e[33msend-pr -f ${DIFF_DIR}/${PR_FILE}\e[0m"
+echo -e "  \e[33mhttps://www.NetBSD.org/cgi-bin/sendpr.cgi?gndb=netbsd\e[0m"
+echo ""
+
+# ====== Run static package checks (pkglint) ================================
+if [ "${SKIP_LINT}" -eq 0 ] ; then
+   lintStatus=0
+
+   banner "\e[34m====== pkglint " "=" "=\e[0m"
+   PKGLINT_BIN="$(PATH="/usr/pkg/bin:/opt/pkg/bin:${PATH}" command -v pkglint || true)"
+   if [ -n "${PKGLINT_BIN}" ] ; then
+      "${PKGLINT_BIN}" -Wall "${TARGET_PKG_DIR}" || lintStatus=1
+   else
+      echo >&2 "WARNING: pkglint is not installed (pkgtools/pkglint)!"
+   fi
+
+   if [ "${lintStatus}" -ne 0 ] ; then
+      echo >&2 ""
+      echo >&2 -e "\e[31mWARNING: pkglint reported issues! Review the output above (or run 'pkglint -Wall -e') before committing or submitting.\e[0m"
+      exit "${lintStatus}"
+   fi
+fi
