@@ -427,6 +427,17 @@ if [ -z "${BMAKE}" ] || ! command -v "${BMAKE}" >/dev/null 2>&1 ; then
    exit 1
 fi
 
+# Clear inherited make flags (e.g. MAKEFLAGS=-jN) so bmake does not emit
+# "--- <target> ---" job banners or trigger pkgsrc parallel-infrastructure errors:
+unset MAKEFLAGS MFLAGS MAKELEVEL
+
+bmake_show_var()
+{
+   local varName="$1"
+   shift
+   "${BMAKE}" -B -s .MAKE.JOB.PREFIX="" "$@" show-var VARNAME="${varName}"
+}
+
 # ====== Locate and update package source directory =========================
 if [ -z "${PORT_SOURCE_DIR}" ] ; then
    if [ -f "packaging/netbsd/Makefile" ] ; then
@@ -594,8 +605,8 @@ fi
 cd "${TARGET_PKG_DIR}"
 
 # ====== Query package metadata via bmake ===================================
-PKGBASE="$("${BMAKE}" show-var VARNAME=PKGBASE)"
-CATEGORIES_ALL="$("${BMAKE}" show-var VARNAME=CATEGORIES)"
+PKGBASE="$(bmake_show_var PKGBASE)"
+CATEGORIES_ALL="$(bmake_show_var CATEGORIES)"
 RESOLVED_MAIN_CAT="$(printf '%s\n' "${CATEGORIES_ALL}" | awk '{ for (i = 1; i <= NF; i++) if ($i != "wip") { print $i; exit } if (NF >= 1) print $1 }')"
 if [ -n "${RESOLVED_MAIN_CAT}" ] ; then
    MAIN_CATEGORY="${RESOLVED_MAIN_CAT}"
@@ -609,18 +620,18 @@ if [ "${TARGET_CATEGORY}" = "wip" ] ; then
    fi
 fi
 
-PKGVERSION_NOREV="$("${BMAKE}" show-var VARNAME=PKGVERSION_NOREV)"
-RAW_PKGREVISION="$("${BMAKE}" show-var VARNAME=PKGREVISION)"
+PKGVERSION_NOREV="$(bmake_show_var PKGVERSION_NOREV)"
+RAW_PKGREVISION="$(bmake_show_var PKGREVISION)"
 if [ -n "${RAW_PKGREVISION}" ] && [ "${RAW_PKGREVISION}" != "0" ] ; then
    PKGREVISION_SUFFIX="nb${RAW_PKGREVISION}"
 else
    PKGREVISION_SUFFIX=""
 fi
 
-HOMEPAGE="$("${BMAKE}" show-var VARNAME=HOMEPAGE | awk '{ print $1 }')"
-PRIMARY_MASTER_SITE="$("${BMAKE}" show-var VARNAME=MASTER_SITES | awk '{ print $1 }')"
-PKG_COMMENT="$("${BMAKE}" show-var VARNAME=COMMENT)"
-MAINTAINER="$("${BMAKE}" show-var VARNAME=MAINTAINER)"
+HOMEPAGE="$(bmake_show_var HOMEPAGE | awk '{ print $1 }')"
+PRIMARY_MASTER_SITE="$(bmake_show_var MASTER_SITES | awk '{ print $1 }')"
+PKG_COMMENT="$(bmake_show_var COMMENT)"
+MAINTAINER="$(bmake_show_var MAINTAINER)"
 
 if [ -n "${HOMEPAGE}" ] ; then
    URL="${HOMEPAGE}"
@@ -768,18 +779,18 @@ if [ "${SKIP_TESTBUILD}" -eq 0 ] ; then
          WRKOBJDIR="${currentTmpDir}/wrkobjdir" \
          PACKAGES="${currentTmpDir}/packages" \
          clean package
-      TEST_TARGET_VAL="$("${BMAKE}" show-var VARNAME=TEST_TARGET)"
+      TEST_TARGET_VAL="$(bmake_show_var TEST_TARGET)"
       if [ -n "${TEST_TARGET_VAL}" ] ; then
          RUN_TESTS=1
-         CMAKE_BUILD_DIR_VAL="$("${BMAKE}" show-var VARNAME=CMAKE_BUILD_DIR)"
-         USE_CMAKE_VAL="$("${BMAKE}" show-var VARNAME=USE_CMAKE)"
+         CMAKE_BUILD_DIR_VAL="$(bmake_show_var CMAKE_BUILD_DIR)"
+         USE_CMAKE_VAL="$(bmake_show_var USE_CMAKE)"
          if { [ -n "${CMAKE_BUILD_DIR_VAL}" ] || [ "${USE_CMAKE_VAL}" = "yes" ] ; } && \
             [ "${TEST_TARGET_VAL}" = "test" ] && \
             ! grep -Eq '^do-test[[:space:]]*:' "${TARGET_PKG_DIR}/Makefile" ; then
-            WRKSRC_VAL="$("${BMAKE}" WRKOBJDIR="${currentTmpDir}/wrkobjdir" show-var VARNAME=WRKSRC)"
-            TEST_DIRS_VAL="$("${BMAKE}" WRKOBJDIR="${currentTmpDir}/wrkobjdir" show-var VARNAME=TEST_DIRS)"
+            WRKSRC_VAL="$(bmake_show_var WRKSRC WRKOBJDIR="${currentTmpDir}/wrkobjdir")"
+            TEST_DIRS_VAL="$(bmake_show_var TEST_DIRS WRKOBJDIR="${currentTmpDir}/wrkobjdir")"
             if [ -z "${TEST_DIRS_VAL}" ] ; then
-               TEST_DIRS_VAL="$("${BMAKE}" WRKOBJDIR="${currentTmpDir}/wrkobjdir" show-var VARNAME=CONFIGURE_DIRS)"
+               TEST_DIRS_VAL="$(bmake_show_var CONFIGURE_DIRS WRKOBJDIR="${currentTmpDir}/wrkobjdir")"
             fi
             read -r -a testDirs <<< "${TEST_DIRS_VAL:-.}"
             RUN_TESTS=0
