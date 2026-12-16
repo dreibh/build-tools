@@ -99,7 +99,11 @@ Resets any previous uncommitted changes for the target package directory,
 synchronizes the updated skeleton via
 .Xr rsync 1
 .Pq preserving any Pa CVS No metadata ,
-and ensures
+adapts any
+.Va BUILDLINK_PKGSRCDIR
+self-reference in
+.Pa buildlink3.mk
+to match the target category path, and ensures
 .Ql SUBDIR+= Ao Ar package Ac
 is registered in sorted order in
 .Pa wip/Makefile
@@ -138,7 +142,14 @@ import or update if one is not already supplied in the skeleton directory.
 .It
 Generates a unified diff in
 .Pa ${DIFF_DIR}/\: Ns Ar pkgbase Ns Pa -\: Ns Ar version Ns Pa .diff
-.Pq comparing against the existing main pkgsrc package when updating via wip .
+.Po
+comparing against the existing main
+.Sy pkgsrc
+package and restoring the main category path in
+.Pa buildlink3.mk
+when staging via
+.Sy pkgsrc-wip
+.Pc .
 .It
 Builds and tests the package either inside a clean
 .Xr pkg_comp 8

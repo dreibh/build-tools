@@ -297,6 +297,41 @@ ensure_wip_subdir()
 }
 
 
+# ###### Adapt self BUILDLINK_PKGSRCDIR path in buildlink3.mk ###############
+rewrite_buildlink_pkgsrcdir()
+{
+   local bl3File="$1"
+   local targetCat="$2"
+   local pkgDir="$3"
+
+   if [ ! -f "${bl3File}" ] || [ -z "${targetCat}" ] || [ -z "${pkgDir}" ] ; then
+      return 0
+   fi
+
+   LC_ALL=C awk -v targetPath="../../${targetCat}/${pkgDir}" '
+      {
+         line = $0
+         if (match(line, /^[ \t]*BUILDLINK_PKGSRCDIR\.[^ \t?=]+[ \t]*([?]=|=)[ \t]*/)) {
+            prefix = substr(line, 1, RLENGTH)
+            rest   = substr(line, RLENGTH + 1)
+            if (match(rest, /^[^ \t#]+/)) {
+               suffix = substr(rest, RLENGTH + 1)
+               print prefix targetPath suffix
+               next
+            }
+         }
+         print line
+      }
+   ' "${bl3File}" > "${currentTmpDir}/buildlink3.mk.tmp"
+
+   if ! cmp -s "${bl3File}" "${currentTmpDir}/buildlink3.mk.tmp" ; then
+      chmod 0644 "${currentTmpDir}/buildlink3.mk.tmp"
+      run_for_dir "$(dirname "${bl3File}")" cp "${currentTmpDir}/buildlink3.mk.tmp" "${bl3File}"
+   fi
+   rm -f "${currentTmpDir}/buildlink3.mk.tmp"
+}
+
+
 
 # ###### Main program #######################################################
 trap cleanup EXIT
@@ -620,6 +655,7 @@ else
             --exclude='CVS' \
             --exclude='.git*' \
             --exclude='work*' \
+            --exclude='*~' \
             "${TARGET_PKG_DIR}/" "${MAIN_BASELINE_SNAPSHOT}/a/${TARGET_PKGPATH}/"
       fi
       run_for_dir "${PKGSRCDIR}/${TARGET_CATEGORY}" mkdir -p "${TARGET_PKG_DIR}"
@@ -631,8 +667,11 @@ if [ "${ABS_SOURCE_DIR}" != "${TARGET_PKG_DIR}" ] ; then
       --exclude='CVS' \
       --exclude='.git*' \
       --exclude='work*' \
+      --exclude='*~' \
       "${ABS_SOURCE_DIR}/" "${TARGET_PKG_DIR}/"
 fi
+
+rewrite_buildlink_pkgsrcdir "${TARGET_PKG_DIR}/buildlink3.mk" "${TARGET_CATEGORY}" "${PKGDIR}"
 
 if [ "${TARGET_CATEGORY}" = "wip" ] ; then
    ensure_wip_subdir "${PKGSRCDIR}/wip" "${PKGDIR}"
@@ -741,15 +780,20 @@ if [ "${TARGET_CATEGORY}" = "wip" ] ; then
          --exclude='CVS' \
          --exclude='.git*' \
          --exclude='work*' \
+         --exclude='*~' \
          "${PKGSRCDIR}/${MAIN_CATEGORY}/${PKGDIR}/" "${currentTmpDir}/diff/a/${MAIN_CATEGORY}/${PKGDIR}/"
    fi
    rsync -a \
       --exclude='CVS' \
       --exclude='.git*' \
       --exclude='work*' \
+      --exclude='*~' \
       --exclude='COMMIT_MSG' \
       --exclude='TODO' \
       "${TARGET_PKG_DIR}/" "${currentTmpDir}/diff/b/${MAIN_CATEGORY}/${PKGDIR}/"
+   rewrite_buildlink_pkgsrcdir \
+      "${currentTmpDir}/diff/b/${MAIN_CATEGORY}/${PKGDIR}/buildlink3.mk" \
+      "${MAIN_CATEGORY}" "${PKGDIR}"
    diffRc=0
    (
       cd "${currentTmpDir}/diff"
@@ -769,6 +813,7 @@ else
       --exclude='CVS' \
       --exclude='.git*' \
       --exclude='work*' \
+      --exclude='*~' \
       "${TARGET_PKG_DIR}/" "${MAIN_BASELINE_SNAPSHOT}/b/${TARGET_PKGPATH}/"
    diffRc=0
    (
