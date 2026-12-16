@@ -28,7 +28,7 @@
 .\" Contact: thomas.dreibholz@gmail.com
 .\"
 .\" ###### Setup ############################################################
-.Dd December 14, 2026
+.Dd December 16, 2026
 .Dt UPDATE-NETBSD-PORT 1
 .Os
 .\" ###### Name #############################################################
@@ -39,6 +39,8 @@
 .Sh SYNOPSIS
 .Nm update-netbsd-port
 .Op Fl M | Fl -main-pkgsrc
+.br
+.Op Fl j Ar jobs | Fl -jobs Ar jobs
 .br
 .Op Fl c Ar conf | Fl -pkg-comp-conf Ar conf
 .br
@@ -142,7 +144,16 @@ Builds and tests the package either inside a clean
 .Xr pkg_comp 8
 chroot sandbox or directly via
 .Ql bmake PKG_DEVELOPER=yes clean package
-.Pq plus Ql bmake test No when Va TEST_TARGET No is defined .
+using parallel
+.Va MAKE_JOBS
+.Pq defaulting to all online CPU cores when unset in Pa mk.conf ,
+followed by
+.Ql bmake test
+when a
+.Va TEST_TARGET ,
+custom
+.Ql do-test:
+rule, or CMake CTest suite is present.
 .It
 Writes a ready-to-send NetBSD GNATS Problem Report file
 .Pa ${DIFF_DIR}/\: Ns Ar pkgbase Ns Pa -\: Ns Ar version Ns Pa .pr
@@ -168,6 +179,25 @@ category directory
 .Pq Pa ${PKGSRCDIR}/\: Ns Ar category Ns /\: Ns Ar package
 instead of
 .Pa ${PKGSRCDIR}/\:wip/\: Ns Ar package .
+.It Fl j Ar jobs , Fl -jobs Ar jobs
+Set the maximum number of parallel build and test jobs
+.Po
+.Va MAKE_JOBS
+and
+.Ev CTEST_PARALLEL_LEVEL
+.Pc
+for direct
+.Xr bmake 1
+builds, or
+.Sy auto
+to use all online CPU cores
+.Po
+default:
+.Ev MAKE_JOBS
+from the environment or
+.Pa mk.conf ,
+otherwise all online CPU cores
+.Pc .
 .It Fl c Ar conf , Fl -pkg-comp-conf Ar conf
 Use the specified
 .Xr pkg_comp 8
@@ -253,6 +283,23 @@ Print the program version and exit.
 .Sh ENVIRONMENT
 Command-line options take precedence over the following environment variables:
 .Bl -tag -width 4n
+.It Ev MAKE_JOBS
+Default number of parallel build jobs
+.Pq or Ql auto
+for direct
+.Xr bmake 1
+builds if
+.Fl j
+is not specified.
+.It Ev CTEST_PARALLEL_LEVEL
+Explicit parallel job limit for CTest execution during
+.Ql bmake test
+.Po
+defaults to the effective
+.Va MAKE_JOBS
+count, or 1 if
+.Va MAKE_JOBS_SAFE=no
+.Pc .
 .It Ev PKGSRCDIR
 Default
 .Sy pkgsrc
@@ -339,12 +386,16 @@ regenerate
 .Pa distinfo
 and
 .Pa COMMIT_MSG ,
-test-build it, prepare a GNATS PR, and run
+test-build it across all online CPU cores, prepare a GNATS PR, and run
 .Xr pkglint 1
 from an upstream project root containing
 .Pa packaging/netbsd/Makefile :
 .Pp
 .Dl $ update-netbsd-port
+.Pp
+Test-build using 4 parallel compiler and CTest jobs:
+.Pp
+.Dl $ update-netbsd-port --jobs 4
 .Pp
 Update
 .Pa /usr/pkgsrc

@@ -79,6 +79,7 @@ usage () {
 ${header}Usage:${reset}
 ${cmd}${program}${reset}
 	${syn}[${reset}${opt}-M${reset} ${syn}|${reset} ${opt}--main-pkgsrc${reset}${syn}]${reset}
+	${syn}[${reset}${opt}-j${reset} ${arg}jobs${reset} ${syn}|${reset} ${opt}--jobs${reset} ${arg}jobs${reset}${syn}]${reset}
 	${syn}[${reset}${opt}-c${reset} ${arg}conf${reset} ${syn}|${reset} ${opt}--pkg-comp-conf${reset} ${arg}conf${reset}${syn}]${reset}
 	${syn}[${reset}${opt}-m${reset} ${arg}mode${reset} ${syn}|${reset} ${opt}--build-mode${reset} ${arg}mode${reset}${syn}]${reset}
 	${syn}[${reset}${opt}-P${reset} ${arg}directory${reset} ${syn}|${reset} ${opt}--pkgsrc-dir${reset} ${arg}directory${reset}${syn}]${reset}
@@ -131,6 +132,30 @@ run_for_dir()
    else
       run_priv "$@"
    fi
+}
+
+
+# ###### Detect number of online CPU cores ##################################
+detect_cpu_cores()
+{
+   local cores=""
+   if command -v getconf >/dev/null 2>&1 ; then
+      cores="$(getconf _NPROCESSORS_ONLN 2>/dev/null || getconf NPROCESSORS_ONLN 2>/dev/null || true)"
+   fi
+   if [[ ! "${cores}" =~ ^[1-9][0-9]*$ ]] ; then
+      local sysctlBin
+      sysctlBin="$(PATH="/sbin:/usr/sbin:${PATH}" command -v sysctl || true)"
+      if [ -n "${sysctlBin}" ] ; then
+         cores="$("${sysctlBin}" -n hw.ncpuonline 2>/dev/null || "${sysctlBin}" -n hw.ncpu 2>/dev/null || true)"
+      fi
+   fi
+   if [[ ! "${cores}" =~ ^[1-9][0-9]*$ ]] && command -v nproc >/dev/null 2>&1 ; then
+      cores="$(nproc 2>/dev/null || true)"
+   fi
+   if [[ ! "${cores}" =~ ^[1-9][0-9]*$ ]] ; then
+      cores=1
+   fi
+   printf '%s\n' "${cores}"
 }
 
 
@@ -309,12 +334,13 @@ if [ -z "${GETOPT}" ] || [ "${getoptStatus}" -ne 4 ] ; then
    exit 1
 fi
 
-if ! options="$("${GETOPT}" -o hvMc:m:P:k:s:d:uSLG --long help,version,main-pkgsrc,pkg-comp-conf:,build-mode:,pkgsrc-dir:,pkgpath:,source-dir:,diff-dir:,update-pkgsrc,skip-testbuild,skip-lint,no-git-pull -a -- "$@")" ; then
+if ! options="$("${GETOPT}" -o hvMj:c:m:P:k:s:d:uSLG --long help,version,main-pkgsrc,jobs:,pkg-comp-conf:,build-mode:,pkgsrc-dir:,pkgpath:,source-dir:,diff-dir:,update-pkgsrc,skip-testbuild,skip-lint,no-git-pull -a -- "$@")" ; then
    usage "$0" 1
 fi
 
 USER_HOME="${HOME:-~}"
 MAIN_PKGSRC=0
+JOBS_OVERRIDE="${MAKE_JOBS:-}"
 PKG_COMP_CONF="${PKG_COMP_CONF:-default}"
 BUILD_MODE="${PKG_BUILD_MODE:-auto}"
 PKGSRCDIR="${PKGSRCDIR:-/usr/pkgsrc}"
@@ -337,6 +363,10 @@ while [ $# -gt 0 ] ; do
          ;;
       -M | --main-pkgsrc)
          MAIN_PKGSRC=1
+         ;;
+      -j | --jobs)
+         JOBS_OVERRIDE="$2"
+         shift
          ;;
       -c | --pkg-comp-conf)
          PKG_COMP_CONF="$2"
@@ -384,6 +414,12 @@ done
 
 if [ $# -gt 0 ] ; then
    echo >&2 "ERROR: Unexpected argument: $1!"
+   usage "$0" 1
+fi
+
+if [ -n "${JOBS_OVERRIDE}" ] && [ "${JOBS_OVERRIDE}" != "auto" ] && \
+   [[ ! "${JOBS_OVERRIDE}" =~ ^[1-9][0-9]*$ ]] ; then
+   echo >&2 "ERROR: Invalid jobs value '${JOBS_OVERRIDE}' (expected: positive integer or auto)!"
    usage "$0" 1
 fi
 
@@ -772,10 +808,33 @@ if [ "${SKIP_TESTBUILD}" -eq 0 ] ; then
       fi
       run_priv pkg_comp -c "${PKG_COMP_CONF}" build "${TARGET_PKGPATH}"
    else
+      if [ -n "${JOBS_OVERRIDE}" ] && [ "${JOBS_OVERRIDE}" != "auto" ] ; then
+         EFFECTIVE_JOBS="${JOBS_OVERRIDE}"
+      elif [ "${JOBS_OVERRIDE}" = "auto" ] ; then
+         EFFECTIVE_JOBS="$(detect_cpu_cores)"
+      else
+         MKCONF_MAKE_JOBS="$(bmake_show_var MAKE_JOBS)"
+         if [[ "${MKCONF_MAKE_JOBS}" =~ ^[1-9][0-9]*$ ]] ; then
+            EFFECTIVE_JOBS="${MKCONF_MAKE_JOBS}"
+         else
+            EFFECTIVE_JOBS="$(detect_cpu_cores)"
+         fi
+      fi
+
+      MAKE_JOBS_SAFE_VAL="$(bmake_show_var MAKE_JOBS_SAFE)"
+      if [[ "${MAKE_JOBS_SAFE_VAL}" =~ ^[Nn][Oo]$ ]] ; then
+         DEFAULT_CTEST_JOBS=1
+      else
+         DEFAULT_CTEST_JOBS="${EFFECTIVE_JOBS}"
+      fi
+      EFFECTIVE_CTEST_JOBS="${CTEST_PARALLEL_LEVEL:-${DEFAULT_CTEST_JOBS}}"
+
+      echo "Building ${TARGET_PKGPATH} with MAKE_JOBS=${EFFECTIVE_JOBS} ..."
       mkdir -p "${currentTmpDir}/packages" "${currentTmpDir}/wrkobjdir"
       run_for_dir "${TARGET_PKG_DIR}" "${BMAKE}" \
          PKG_DEVELOPER=yes \
          CREATE_WRKDIR_SYMLINK=no \
+         MAKE_JOBS="${EFFECTIVE_JOBS}" \
          WRKOBJDIR="${currentTmpDir}/wrkobjdir" \
          PACKAGES="${currentTmpDir}/packages" \
          clean package
@@ -839,17 +898,25 @@ if [ "${SKIP_TESTBUILD}" -eq 0 ] ; then
 
       if [ "${RUN_TESTS}" -eq 1 ] ; then
          if [ -z "${TEST_TARGET_VAL}" ] && [ "${IS_CMAKE_PKG}" -eq 1 ] ; then
-            run_for_dir "${TARGET_PKG_DIR}" env CTEST_OUTPUT_ON_FAILURE=1 "${BMAKE}" \
+            run_for_dir "${TARGET_PKG_DIR}" env \
+               CTEST_OUTPUT_ON_FAILURE=1 \
+               CTEST_PARALLEL_LEVEL="${EFFECTIVE_CTEST_JOBS}" \
+               "${BMAKE}" \
                PKG_DEVELOPER=yes \
                CREATE_WRKDIR_SYMLINK=no \
+               MAKE_JOBS="${EFFECTIVE_JOBS}" \
                WRKOBJDIR="${currentTmpDir}/wrkobjdir" \
                PACKAGES="${currentTmpDir}/packages" \
                TEST_TARGET=test \
                test
          else
-            run_for_dir "${TARGET_PKG_DIR}" env CTEST_OUTPUT_ON_FAILURE=1 "${BMAKE}" \
+            run_for_dir "${TARGET_PKG_DIR}" env \
+               CTEST_OUTPUT_ON_FAILURE=1 \
+               CTEST_PARALLEL_LEVEL="${EFFECTIVE_CTEST_JOBS}" \
+               "${BMAKE}" \
                PKG_DEVELOPER=yes \
                CREATE_WRKDIR_SYMLINK=no \
+               MAKE_JOBS="${EFFECTIVE_JOBS}" \
                WRKOBJDIR="${currentTmpDir}/wrkobjdir" \
                PACKAGES="${currentTmpDir}/packages" \
                test

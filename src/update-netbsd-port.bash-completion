@@ -72,6 +72,8 @@ _update_netbsd_port()
    local opts="
 -M
 --main-pkgsrc
+-j
+--jobs
 -c
 --pkg-comp-conf
 -m
@@ -129,6 +131,32 @@ _update_netbsd_port()
 
    # ====== Option arguments ================================================
    case "${prev}" in
+      -j | --jobs | -jobs)
+         local maxCores="" sysctlBin jobChoices="auto 1" n=2
+         if command -v getconf >/dev/null 2>&1 ; then
+            maxCores="$(getconf _NPROCESSORS_ONLN 2>/dev/null || getconf NPROCESSORS_ONLN 2>/dev/null || true)"
+         fi
+         if [[ ! "${maxCores}" =~ ^[1-9][0-9]*$ ]] ; then
+            sysctlBin="$(PATH="/sbin:/usr/sbin:${PATH}" command -v sysctl || true)"
+            if [[ -n "${sysctlBin}" ]] ; then
+               maxCores="$("${sysctlBin}" -n hw.ncpuonline 2>/dev/null || "${sysctlBin}" -n hw.ncpu 2>/dev/null || true)"
+            fi
+         fi
+         if [[ ! "${maxCores}" =~ ^[1-9][0-9]*$ ]] && command -v nproc >/dev/null 2>&1 ; then
+            maxCores="$(nproc 2>/dev/null || true)"
+         fi
+         if [[ "${maxCores}" =~ ^[1-9][0-9]*$ ]] ; then
+            while (( n < maxCores )) ; do
+               jobChoices+=" ${n}"
+               (( n *= 2 ))
+            done
+            if (( maxCores > 1 )) ; then
+               jobChoices+=" ${maxCores}"
+            fi
+         fi
+         mapfile -t COMPREPLY < <(compgen -W "${jobChoices}" -- "${cur}")
+         return 0
+         ;;
       -c | --pkg-comp-conf | -pkg-comp-conf)
          if [[ "${cur}" == */* ]] ; then
             if type -t _filedir >/dev/null ; then
