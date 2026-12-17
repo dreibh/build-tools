@@ -332,6 +332,113 @@ rewrite_buildlink_pkgsrcdir()
 }
 
 
+# ###### Merge or strip package options in mk/defaults/options.description ##
+transform_options_description()
+{
+   local mode="$1"
+   local baseFile="$2"
+   local customFile="$3"
+   local outFile="$4"
+
+   if [ ! -f "${customFile}" ] || [ ! -s "${customFile}" ] ; then
+      cp "${baseFile}" "${outFile}"
+      return 0
+   fi
+
+   LC_ALL=C awk -v mode="${mode}" -v customFile="${customFile}" '
+      BEGIN {
+         n_custom = 0
+         n_base   = 0
+      }
+      function sort_custom(    i, j, key) {
+         for (i = 2; i <= n_custom; i++) {
+            key = custom_opts[i]
+            j = i - 1
+            while (j >= 1 && custom_opts[j] > key) {
+               custom_opts[j + 1] = custom_opts[j]
+               j--
+            }
+            custom_opts[j + 1] = key
+         }
+      }
+      FILENAME == customFile {
+         raw = $0
+         sub(/\r$/, "", raw)
+         if (raw ~ /^[ \t]*$/ || raw ~ /^[ \t]*#/) {
+            next
+         }
+         if (match(raw, /^[-0-9a-z_+]+[ \t]+/)) {
+            opt  = substr(raw, 1, RLENGTH)
+            desc = substr(raw, RLENGTH + 1)
+            sub(/[ \t]+$/, "", opt)
+            sub(/^[ \t]+/, "", desc)
+            sub(/[ \t]+$/, "", desc)
+            if (desc != "") {
+               if (!(opt in custom_seen)) {
+                  custom_seen[opt] = 1
+                  custom_opts[++n_custom] = opt
+               }
+               custom_desc[opt] = desc
+            }
+         }
+         next
+      }
+      {
+         base_lines[++n_base] = $0
+         if (match($0, /^[-0-9a-z_+]+([ \t]|$)/)) {
+            bopt = substr($0, 1, RLENGTH)
+            sub(/[ \t]+$/, "", bopt)
+            base_opt[n_base] = bopt
+            base_has[bopt]   = 1
+         }
+         else {
+            base_opt[n_base] = ""
+         }
+      }
+      END {
+         if (mode == "strip_custom") {
+            for (k = 1; k <= n_base; k++) {
+               if (base_opt[k] != "" && (base_opt[k] in custom_seen)) {
+                  continue
+               }
+               print base_lines[k]
+            }
+            exit 0
+         }
+
+         sort_custom()
+         n_ins = 0
+         for (i = 1; i <= n_custom; i++) {
+            opt = custom_opts[i]
+            if (!(opt in base_has)) {
+               to_insert[++n_ins] = opt
+            }
+         }
+
+         p = 1
+         for (k = 1; k <= n_base; k++) {
+            bopt = base_opt[k]
+            if (bopt != "") {
+               while (p <= n_ins && to_insert[p] < bopt) {
+                  ins = to_insert[p++]
+                  printf "%s\t%s\n", ins, custom_desc[ins]
+               }
+               if ((bopt in custom_seen) && mode == "update_custom") {
+                  printf "%s\t%s\n", bopt, custom_desc[bopt]
+                  continue
+               }
+            }
+            print base_lines[k]
+         }
+         while (p <= n_ins) {
+            ins = to_insert[p++]
+            printf "%s\t%s\n", ins, custom_desc[ins]
+         }
+      }
+   ' "${customFile}" "${baseFile}" > "${outFile}"
+}
+
+
 
 # ###### Main program #######################################################
 trap cleanup EXIT
@@ -580,6 +687,9 @@ fi
 
 if [ "${UPDATE_PKGSRC}" -eq 1 ] ; then
    if git -C "${PKGSRCDIR}" rev-parse --is-inside-work-tree >/dev/null 2>&1 ; then
+      if ! git -C "${PKGSRCDIR}" diff --quiet -- mk/defaults/options.description 2>/dev/null ; then
+         run_for_dir "${PKGSRCDIR}/mk/defaults" git -C "${PKGSRCDIR}" checkout -q HEAD -- mk/defaults/options.description || true
+      fi
       run_for_dir "${PKGSRCDIR}" git -C "${PKGSRCDIR}" pull --ff-only
    elif [ -d "${PKGSRCDIR}/CVS" ] && command -v cvs >/dev/null 2>&1 ; then
       (
@@ -656,6 +766,7 @@ else
             --exclude='.git*' \
             --exclude='work*' \
             --exclude='*~' \
+            --exclude='options.description' \
             "${TARGET_PKG_DIR}/" "${MAIN_BASELINE_SNAPSHOT}/a/${TARGET_PKGPATH}/"
       fi
       run_for_dir "${PKGSRCDIR}/${TARGET_CATEGORY}" mkdir -p "${TARGET_PKG_DIR}"
@@ -668,6 +779,7 @@ if [ "${ABS_SOURCE_DIR}" != "${TARGET_PKG_DIR}" ] ; then
       --exclude='.git*' \
       --exclude='work*' \
       --exclude='*~' \
+      --exclude='options.description' \
       "${ABS_SOURCE_DIR}/" "${TARGET_PKG_DIR}/"
 fi
 
@@ -675,6 +787,82 @@ rewrite_buildlink_pkgsrcdir "${TARGET_PKG_DIR}/buildlink3.mk" "${TARGET_CATEGORY
 
 if [ "${TARGET_CATEGORY}" = "wip" ] ; then
    ensure_wip_subdir "${PKGSRCDIR}/wip" "${PKGDIR}"
+fi
+
+# ====== Merge custom options.description into mk/defaults ==================
+CUSTOM_OPTIONS_DESC="${ABS_SOURCE_DIR}/options.description"
+PKGSRC_OPTIONS_DESC="${PKGSRCDIR}/mk/defaults/options.description"
+OPTIONS_DESC_DIFF="${currentTmpDir}/options.description.diff"
+: > "${OPTIONS_DESC_DIFF}"
+
+if [ -f "${CUSTOM_OPTIONS_DESC}" ] && [ -s "${CUSTOM_OPTIONS_DESC}" ] && \
+   [ -f "${PKGSRC_OPTIONS_DESC}" ] ; then
+   mkdir -p "${currentTmpDir}/optsdiff/a/mk/defaults" "${currentTmpDir}/optsdiff/b/mk/defaults"
+   if git -C "${PKGSRCDIR}" rev-parse --is-inside-work-tree >/dev/null 2>&1 && \
+      git -C "${PKGSRCDIR}" cat-file -e "HEAD:mk/defaults/options.description" 2>/dev/null ; then
+      git -C "${PKGSRCDIR}" show "HEAD:mk/defaults/options.description" \
+         > "${currentTmpDir}/optsdiff/a/mk/defaults/options.description"
+      transform_options_description "keep_base" \
+         "${currentTmpDir}/optsdiff/a/mk/defaults/options.description" \
+         "${CUSTOM_OPTIONS_DESC}" \
+         "${currentTmpDir}/optsdiff/b/mk/defaults/options.description"
+      cp "${PKGSRC_OPTIONS_DESC}" "${currentTmpDir}/live-options.base"
+      LC_ALL=C awk '
+         NR == FNR {
+            if (match($0, /^[-0-9a-z_+]+([ \t]|$)/)) {
+               k = substr($0, 1, RLENGTH)
+               sub(/[ \t]+$/, "", k)
+               head_has[k] = 1
+            }
+            next
+         }
+         {
+            raw = $0
+            sub(/\r$/, "", raw)
+            if (raw !~ /^[ \t]*($|#)/ && match(raw, /^[-0-9a-z_+]+[ \t]+/)) {
+               opt = substr(raw, 1, RLENGTH)
+               sub(/[ \t]+$/, "", opt)
+               if (!(opt in head_has)) {
+                  print raw
+               }
+            }
+         }
+      ' "${currentTmpDir}/optsdiff/a/mk/defaults/options.description" \
+        "${CUSTOM_OPTIONS_DESC}" > "${currentTmpDir}/custom-only.options"
+      transform_options_description "update_custom" \
+         "${currentTmpDir}/live-options.base" \
+         "${currentTmpDir}/custom-only.options" \
+         "${currentTmpDir}/live-options.new"
+   else
+      transform_options_description "strip_custom" \
+         "${PKGSRC_OPTIONS_DESC}" \
+         "${CUSTOM_OPTIONS_DESC}" \
+         "${currentTmpDir}/optsdiff/a/mk/defaults/options.description"
+      transform_options_description "keep_base" \
+         "${currentTmpDir}/optsdiff/a/mk/defaults/options.description" \
+         "${CUSTOM_OPTIONS_DESC}" \
+         "${currentTmpDir}/optsdiff/b/mk/defaults/options.description"
+      transform_options_description "update_custom" \
+         "${PKGSRC_OPTIONS_DESC}" \
+         "${CUSTOM_OPTIONS_DESC}" \
+         "${currentTmpDir}/live-options.new"
+   fi
+
+   if ! cmp -s "${PKGSRC_OPTIONS_DESC}" "${currentTmpDir}/live-options.new" ; then
+      chmod 0644 "${currentTmpDir}/live-options.new"
+      run_for_dir "$(dirname "${PKGSRC_OPTIONS_DESC}")" \
+         cp "${currentTmpDir}/live-options.new" "${PKGSRC_OPTIONS_DESC}"
+   fi
+
+   optsDiffRc=0
+   (
+      cd "${currentTmpDir}/optsdiff"
+      diff -u "a/mk/defaults/options.description" "b/mk/defaults/options.description"
+   ) > "${OPTIONS_DESC_DIFF}" || optsDiffRc=$?
+   if [ "${optsDiffRc}" -gt 1 ] ; then
+      echo >&2 "ERROR: Failed to generate options.description diff (exit code ${optsDiffRc})!"
+      exit "${optsDiffRc}"
+   fi
 fi
 
 cd "${TARGET_PKG_DIR}"
@@ -781,6 +969,7 @@ if [ "${TARGET_CATEGORY}" = "wip" ] ; then
          --exclude='.git*' \
          --exclude='work*' \
          --exclude='*~' \
+         --exclude='options.description' \
          "${PKGSRCDIR}/${MAIN_CATEGORY}/${PKGDIR}/" "${currentTmpDir}/diff/a/${MAIN_CATEGORY}/${PKGDIR}/"
    fi
    rsync -a \
@@ -788,6 +977,7 @@ if [ "${TARGET_CATEGORY}" = "wip" ] ; then
       --exclude='.git*' \
       --exclude='work*' \
       --exclude='*~' \
+      --exclude='options.description' \
       --exclude='COMMIT_MSG' \
       --exclude='TODO' \
       "${TARGET_PKG_DIR}/" "${currentTmpDir}/diff/b/${MAIN_CATEGORY}/${PKGDIR}/"
@@ -803,10 +993,9 @@ if [ "${TARGET_CATEGORY}" = "wip" ] ; then
       echo >&2 "ERROR: Failed to generate unified diff (exit code ${diffRc})!"
       exit "${diffRc}"
    fi
-   tee "${DIFF_DIR}/${DIFF_FILE}" < "${RAW_DIFF}"
 elif git -C "${PKGSRCDIR}" rev-parse --is-inside-work-tree >/dev/null 2>&1 ; then
    run_for_dir "${PKGSRCDIR}" git -C "${PKGSRCDIR}" add -N -- "${TARGET_PKGPATH}"
-   run_for_dir "${PKGSRCDIR}" git -C "${PKGSRCDIR}" diff HEAD -- "${TARGET_PKGPATH}" | tee "${DIFF_DIR}/${DIFF_FILE}"
+   run_for_dir "${PKGSRCDIR}" git -C "${PKGSRCDIR}" diff HEAD -- "${TARGET_PKGPATH}" > "${RAW_DIFF}"
 else
    mkdir -p "${MAIN_BASELINE_SNAPSHOT}/b/${TARGET_PKGPATH}"
    rsync -a \
@@ -814,6 +1003,7 @@ else
       --exclude='.git*' \
       --exclude='work*' \
       --exclude='*~' \
+      --exclude='options.description' \
       "${TARGET_PKG_DIR}/" "${MAIN_BASELINE_SNAPSHOT}/b/${TARGET_PKGPATH}/"
    diffRc=0
    (
@@ -824,8 +1014,12 @@ else
       echo >&2 "ERROR: Failed to generate unified diff (exit code ${diffRc})!"
       exit "${diffRc}"
    fi
-   tee "${DIFF_DIR}/${DIFF_FILE}" < "${RAW_DIFF}"
 fi
+
+if [ -s "${OPTIONS_DESC_DIFF}" ] ; then
+   cat "${OPTIONS_DESC_DIFF}" >> "${RAW_DIFF}"
+fi
+tee "${DIFF_DIR}/${DIFF_FILE}" < "${RAW_DIFF}"
 
 if [ ! -s "${DIFF_DIR}/${DIFF_FILE}" ] ; then
    echo >&2 "WARNING: Generated diff ${DIFF_DIR}/${DIFF_FILE} is empty!"

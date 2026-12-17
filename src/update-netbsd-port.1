@@ -28,7 +28,7 @@
 .\" Contact: thomas.dreibholz@gmail.com
 .\"
 .\" ###### Setup ############################################################
-.Dd December 16, 2026
+.Dd December 17, 2026
 .Dt UPDATE-NETBSD-PORT 1
 .Os
 .\" ###### Name #############################################################
@@ -109,6 +109,16 @@ is registered in sorted order in
 .Pa wip/Makefile
 when targeting
 .Sy pkgsrc-wip .
+If an
+.Pa options.description
+file is present in the upstream skeleton directory, its entries are merged in
+sorted order into
+.Pa ${PKGSRCDIR}/mk/defaults/options.description
+.Po
+without copying
+.Pa options.description
+into the package directory itself
+.Pc .
 .It
 Queries authoritative package metadata
 .Po
@@ -145,10 +155,13 @@ Generates a unified diff in
 .Po
 comparing against the existing main
 .Sy pkgsrc
-package and restoring the main category path in
+package, restoring the main category path in
 .Pa buildlink3.mk
 when staging via
-.Sy pkgsrc-wip
+.Sy pkgsrc-wip ,
+and appending any
+.Pa mk/defaults/options.description
+additions
 .Pc .
 .It
 Builds and tests the package either inside a clean
@@ -366,10 +379,18 @@ Default upstream NetBSD
 .Sy pkgsrc
 .Pa Makefile
 location relative to the project root.
+.It Pa packaging/netbsd/options.description
+Optional tab-separated option descriptions to merge into
+.Pa ${PKGSRCDIR}/mk/defaults/options.description
+and include in the generated unified diff.
 .It Pa /usr/pkgsrc
 Default
 .Sy pkgsrc
 tree root directory.
+.It Pa /usr/pkgsrc/mk/defaults/options.description
+Global
+.Sy pkgsrc
+option descriptions registry.
 .It Pa /usr/pkgsrc/wip
 Default
 .Sy pkgsrc-wip
