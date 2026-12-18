@@ -267,7 +267,7 @@ if [ -z "${GETOPT}" ] || [ "${getoptStatus}" -ne 4 ] ; then
    exit 1
 fi
 
-if ! options="$("${GETOPT}" -o hvqn --long help,version,quiet,dry-run -a -- "$@")" ; then
+if ! options="$("${GETOPT}" -o hvqn --long help,version,quiet,dry-run -- "$@")" ; then
    usage "$0" 1
 fi
 

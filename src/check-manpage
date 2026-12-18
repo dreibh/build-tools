@@ -204,7 +204,7 @@ if [ -z "${GETOPT}" ] || [ "${getoptStatus}" -ne 4 ] ; then
    exit 1
 fi
 
-if ! options="$("${GETOPT}" -o hvqw: --long help,version,quiet,width: -a -- "$@")" ; then
+if ! options="$("${GETOPT}" -o hvqw: --long help,version,quiet,width: -- "$@")" ; then
    usage "$0" 1
 fi
 

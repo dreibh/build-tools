@@ -476,7 +476,7 @@ if [ -z "${GETOPT}" ] || [ "${getoptStatus}" -ne 4 ] ; then
    exit 1
 fi
 
-if ! options="$("${GETOPT}" -o hvMj:c:m:P:k:s:d:uSLG --long help,version,main-pkgsrc,jobs:,pkg-comp-conf:,build-mode:,pkgsrc-dir:,pkgpath:,source-dir:,diff-dir:,update-pkgsrc,skip-testbuild,skip-lint,no-git-pull -a -- "$@")" ; then
+if ! options="$("${GETOPT}" -o hvMj:c:m:P:k:s:d:uSLG --long help,version,main-pkgsrc,jobs:,pkg-comp-conf:,build-mode:,pkgsrc-dir:,pkgpath:,source-dir:,diff-dir:,update-pkgsrc,skip-testbuild,skip-lint,no-git-pull -- "$@")" ; then
    usage "$0" 1
 fi
 
